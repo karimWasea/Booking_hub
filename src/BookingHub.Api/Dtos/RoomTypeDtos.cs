@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using BookingHub.Api.Entities;
 
@@ -6,17 +5,9 @@ namespace BookingHub.Api.Dtos;
 
 public sealed record CreateRoomTypeRequest
 {
-    [Required]
-    [StringLength(100, MinimumLength = 1)]
     public required string Name { get; init; }
-
-    [Range(1, 20)]
     public int Capacity { get; init; }
-
-    [Range(typeof(decimal), "0.01", "1000000")]
     public decimal PricePerNight { get; init; }
-
-    [Range(1, 10000)]
     public int Count { get; init; }
 }
 

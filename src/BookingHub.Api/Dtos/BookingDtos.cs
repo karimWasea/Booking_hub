@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using BookingHub.Api.Entities;
 
 namespace BookingHub.Api.Dtos;
@@ -6,20 +5,10 @@ namespace BookingHub.Api.Dtos;
 public sealed record CreateBookingRequest
 {
     public Guid RoomTypeId { get; init; }
-
-    [Required]
-    [StringLength(200, MinimumLength = 1)]
     public required string GuestName { get; init; }
-
-    [Required]
-    [EmailAddress]
-    [StringLength(254)]
     public required string GuestEmail { get; init; }
-
     public DateOnly CheckIn { get; init; }
     public DateOnly CheckOut { get; init; }
-
-    [Range(1, 20)]
     public int Guests { get; init; }
 }
 

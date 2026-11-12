@@ -9,7 +9,7 @@ namespace BookingHub.Api.Controllers;
 
 [ApiController]
 [Route("hotels")]
-public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider) : ControllerBase
+public class HotelsController(AppDbContext dbContext) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<HotelResponse>>(StatusCodes.Status200OK)]
@@ -26,40 +26,14 @@ public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider)
 
     [HttpGet("search")]
     [ProducesResponseType<PagedResponse<HotelSearchItemResponse>>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<PagedResponse<HotelSearchItemResponse>>> Search(
         [FromQuery] SearchHotelsRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.CheckIn.HasValue != request.CheckOut.HasValue)
-        {
-            ModelState.AddModelError(
-                nameof(request.CheckIn),
-                "Both checkIn and checkOut must be provided together.");
-            return ValidationProblem(ModelState);
-        }
-
-        int? nights = null;
-        if (request.CheckIn.HasValue && request.CheckOut.HasValue)
-        {
-            DateOnly today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-            if (request.CheckIn.Value < today)
-            {
-                ModelState.AddModelError(nameof(request.CheckIn), "Check-in date cannot be in the past.");
-            }
-
-            if (request.CheckOut.Value <= request.CheckIn.Value)
-            {
-                ModelState.AddModelError(nameof(request.CheckOut), "Check-out date must be after check-in date.");
-            }
-
-            if (!ModelState.IsValid)
-            {
-                return ValidationProblem(ModelState);
-            }
-
-            nights = request.CheckOut.Value.DayNumber - request.CheckIn.Value.DayNumber;
-        }
+        int? nights = request.CheckIn.HasValue && request.CheckOut.HasValue
+            ? request.CheckOut.Value.DayNumber - request.CheckIn.Value.DayNumber
+            : null;
 
         int guests = request.Guests ?? 1;
         int page = request.Page ?? 1;
@@ -281,12 +255,10 @@ public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider)
 
         if (hasBookings)
         {
-            return Conflict(new ProblemDetails
-            {
-                Title = "Hotel has bookings",
-                Detail = "Cannot delete a hotel that has existing bookings.",
-                Status = StatusCodes.Status409Conflict
-            });
+            return Problem(
+                title: "Hotel has bookings",
+                detail: "Cannot delete a hotel that has existing bookings.",
+                statusCode: StatusCodes.Status409Conflict);
         }
 
         dbContext.Hotels.Remove(hotel);
@@ -346,12 +318,10 @@ public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider)
 
         if (duplicateExists)
         {
-            return Conflict(new ProblemDetails
-            {
-                Title = "Duplicate room type",
-                Detail = $"A room type named '{normalizedName}' already exists for this hotel.",
-                Status = StatusCodes.Status409Conflict
-            });
+            return Problem(
+                title: "Duplicate room type",
+                detail: $"A room type named '{normalizedName}' already exists for this hotel.",
+                statusCode: StatusCodes.Status409Conflict);
         }
 
         RoomType roomType = request.ToEntity(id);

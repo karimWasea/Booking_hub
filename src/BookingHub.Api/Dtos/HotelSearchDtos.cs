@@ -1,5 +1,3 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace BookingHub.Api.Dtos;
 
 public sealed record SearchHotelsRequest
@@ -7,14 +5,8 @@ public sealed record SearchHotelsRequest
     public string? City { get; init; }
     public DateOnly? CheckIn { get; init; }
     public DateOnly? CheckOut { get; init; }
-
-    [Range(1, 20)]
     public int? Guests { get; init; }
-
-    [Range(1, int.MaxValue)]
     public int? Page { get; init; }
-
-    [Range(1, 100)]
     public int? PageSize { get; init; }
 }
 

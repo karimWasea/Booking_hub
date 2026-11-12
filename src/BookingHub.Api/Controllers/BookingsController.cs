@@ -13,7 +13,7 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 {
     [HttpGet("{id:guid}")]
     [ProducesResponseType<BookingResponse>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<BookingResponse>> GetById(Guid id, CancellationToken cancellationToken)
     {
         Booking? booking = await dbContext.Bookings
@@ -32,29 +32,13 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 
     [HttpPost]
     [ProducesResponseType<BookingResponse>(StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<BookingResponse>> Create(
         CreateBookingRequest request,
         CancellationToken cancellationToken)
     {
-        DateOnly today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        if (request.CheckIn < today)
-        {
-            ModelState.AddModelError(nameof(request.CheckIn), "Check-in date cannot be in the past.");
-        }
-
-        if (request.CheckOut <= request.CheckIn)
-        {
-            ModelState.AddModelError(nameof(request.CheckOut), "Check-out date must be after check-in date.");
-        }
-
-        if (!ModelState.IsValid)
-        {
-            return ValidationProblem(ModelState);
-        }
-
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
         // Lock the room_type row to prevent concurrent overbooking on the last room.
@@ -66,12 +50,10 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 
         if (roomType is null)
         {
-            return NotFound(new ProblemDetails
-            {
-                Title = "Room type not found",
-                Detail = $"Room type '{request.RoomTypeId}' was not found.",
-                Status = StatusCodes.Status404NotFound
-            });
+            return Problem(
+                title: "Room type not found",
+                detail: $"Room type '{request.RoomTypeId}' was not found.",
+                statusCode: StatusCodes.Status404NotFound);
         }
 
         if (request.Guests > roomType.Capacity)
@@ -99,12 +81,10 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 
         if (maxOccupied >= roomType.Count)
         {
-            return Conflict(new ProblemDetails
-            {
-                Title = "No rooms available",
-                Detail = $"No '{roomType.Name}' rooms are available from {request.CheckIn:yyyy-MM-dd} to {request.CheckOut:yyyy-MM-dd}.",
-                Status = StatusCodes.Status409Conflict
-            });
+            return Problem(
+                title: "No rooms available",
+                detail: $"No '{roomType.Name}' rooms are available from {request.CheckIn:yyyy-MM-dd} to {request.CheckOut:yyyy-MM-dd}.",
+                statusCode: StatusCodes.Status409Conflict);
         }
 
         int nights = request.CheckOut.DayNumber - request.CheckIn.DayNumber;
@@ -132,8 +112,8 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 
     [HttpPost("{id:guid}/cancel")]
     [ProducesResponseType<BookingResponse>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<BookingResponse>> Cancel(Guid id, CancellationToken cancellationToken)
     {
         Booking? booking = await dbContext.Bookings
@@ -148,23 +128,19 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 
         if (booking.Status == BookingStatus.Cancelled)
         {
-            return Conflict(new ProblemDetails
-            {
-                Title = "Booking already cancelled",
-                Detail = $"Booking '{id}' has already been cancelled.",
-                Status = StatusCodes.Status409Conflict
-            });
+            return Problem(
+                title: "Booking already cancelled",
+                detail: $"Booking '{id}' has already been cancelled.",
+                statusCode: StatusCodes.Status409Conflict);
         }
 
         DateOnly today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
         if (today > booking.CheckIn)
         {
-            return Conflict(new ProblemDetails
-            {
-                Title = "Cannot cancel booking after check-in",
-                Detail = $"Booking '{id}' cannot be cancelled after its check-in date ({booking.CheckIn:yyyy-MM-dd}).",
-                Status = StatusCodes.Status409Conflict
-            });
+            return Problem(
+                title: "Cannot cancel booking after check-in",
+                detail: $"Booking '{id}' cannot be cancelled after its check-in date ({booking.CheckIn:yyyy-MM-dd}).",
+                statusCode: StatusCodes.Status409Conflict);
         }
 
         booking.Status = BookingStatus.Cancelled;

@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using BookingHub.Api.Entities;
 
@@ -6,22 +5,10 @@ namespace BookingHub.Api.Dtos;
 
 public abstract record HotelMutationRequest
 {
-    [Required]
-    [StringLength(200, MinimumLength = 1)]
     public required string Name { get; init; }
-
-    [Required]
-    [StringLength(100, MinimumLength = 1)]
     public required string City { get; init; }
-
-    [Required]
-    [StringLength(300, MinimumLength = 1)]
     public required string Address { get; init; }
-
-    [Range(1, 5)]
     public int Stars { get; init; }
-
-    [StringLength(2000)]
     public string? Description { get; init; }
 }
 
