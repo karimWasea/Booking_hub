@@ -8,4 +8,5 @@ public class Hotel
     public required string Address { get; set; }
     public int Stars { get; set; }
     public string? Description { get; set; }
+    public ICollection<RoomType> RoomTypes { get; set; } = [];
 }

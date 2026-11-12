@@ -6,6 +6,7 @@ namespace BookingHub.Api.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Hotel> Hotels => Set<Hotel>();
+    public DbSet<RoomType> RoomTypes => Set<RoomType>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -35,6 +36,42 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
             entity.Property(h => h.Description)
                 .HasMaxLength(2000);
+        });
+
+        modelBuilder.Entity<RoomType>(entity =>
+        {
+            entity.ToTable("room_types", table =>
+            {
+                table.HasCheckConstraint("CK_room_types_capacity", "\"Capacity\" >= 1");
+                table.HasCheckConstraint("CK_room_types_price", "\"PricePerNight\" > 0");
+                table.HasCheckConstraint("CK_room_types_count", "\"Count\" >= 0");
+            });
+
+            entity.HasKey(rt => rt.Id);
+
+            entity.Property(rt => rt.Name)
+                .IsRequired()
+                .HasMaxLength(100);
+
+            entity.Property(rt => rt.Capacity)
+                .IsRequired();
+
+            entity.Property(rt => rt.PricePerNight)
+                .IsRequired()
+                .HasPrecision(18, 2);
+
+            entity.Property(rt => rt.Count)
+                .IsRequired();
+
+            entity.HasIndex(rt => new { rt.HotelId, rt.Name })
+                .IsUnique();
+
+            // Cascade delete in V1: RoomType is owned by Hotel and no Booking references exist yet.
+            // Revisit to Restrict or soft-delete once Bookings are introduced (T07+).
+            entity.HasOne(rt => rt.Hotel)
+                .WithMany(h => h.RoomTypes)
+                .HasForeignKey(rt => rt.HotelId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

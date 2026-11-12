@@ -1,6 +1,53 @@
 @BookingHub.Api_HostAddress = http://localhost:5241
 
-GET {{BookingHub.Api_HostAddress}}/weatherforecast/
+### List all hotels
+GET {{BookingHub.Api_HostAddress}}/hotels
 Accept: application/json
 
-###
+### Create a hotel
+# @name createHotel
+POST {{BookingHub.Api_HostAddress}}/hotels
+Content-Type: application/json
+
+{
+  "name": "Nile Grand Hotel",
+  "city": "Cairo",
+  "address": "1 Corniche El Nil",
+  "stars": 5,
+  "description": "Luxury hotel overlooking the Nile"
+}
+
+### Get hotel by ID
+@hotelId = {{createHotel.response.body.id}}
+GET {{BookingHub.Api_HostAddress}}/hotels/{{hotelId}}
+Accept: application/json
+
+### Update hotel
+PUT {{BookingHub.Api_HostAddress}}/hotels/{{hotelId}}
+Content-Type: application/json
+
+{
+  "name": "Nile Grand Palace",
+  "city": "Cairo",
+  "address": "2 Corniche El Nil",
+  "stars": 5,
+  "description": "Renovated luxury property overlooking the Nile"
+}
+
+### Add a room type to the hotel
+POST {{BookingHub.Api_HostAddress}}/hotels/{{hotelId}}/room-types
+Content-Type: application/json
+
+{
+  "name": "Double",
+  "capacity": 2,
+  "pricePerNight": 150.00,
+  "count": 12
+}
+
+### List room types for a hotel
+GET {{BookingHub.Api_HostAddress}}/hotels/{{hotelId}}/room-types
+Accept: application/json
+
+### Delete hotel (cascades to room types)
+DELETE {{BookingHub.Api_HostAddress}}/hotels/{{hotelId}}

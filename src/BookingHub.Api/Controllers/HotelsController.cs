@@ -99,4 +99,76 @@ public class HotelsController(AppDbContext dbContext) : ControllerBase
 
         return NoContent();
     }
+
+    [HttpGet("{id:guid}/room-types")]
+    [ProducesResponseType<IReadOnlyList<RoomTypeResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<RoomTypeResponse>>> GetRoomTypes(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        bool hotelExists = await HotelExistsAsync(id, cancellationToken);
+
+        if (!hotelExists)
+        {
+            return NotFound();
+        }
+
+        List<RoomTypeResponse> roomTypes = await dbContext.RoomTypes
+            .AsNoTracking()
+            .Where(rt => rt.HotelId == id)
+            .OrderBy(rt => rt.PricePerNight)
+            .ThenBy(rt => rt.Name)
+            .Select(RoomTypeMappings.ToResponseExpression)
+            .ToListAsync(cancellationToken);
+
+        return Ok(roomTypes);
+    }
+
+    [HttpPost("{id:guid}/room-types")]
+    [ProducesResponseType<RoomTypeResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<RoomTypeResponse>> CreateRoomType(
+        Guid id,
+        CreateRoomTypeRequest request,
+        CancellationToken cancellationToken)
+    {
+        bool hotelExists = await HotelExistsAsync(id, cancellationToken);
+
+        if (!hotelExists)
+        {
+            return NotFound();
+        }
+
+        string normalizedName = request.Name.Trim();
+        bool duplicateExists = await dbContext.RoomTypes
+            .AsNoTracking()
+            .AnyAsync(
+                rt => rt.HotelId == id && rt.Name.ToLower() == normalizedName.ToLower(),
+                cancellationToken);
+
+        if (duplicateExists)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Duplicate room type",
+                Detail = $"A room type named '{normalizedName}' already exists for this hotel.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
+        RoomType roomType = request.ToEntity(id);
+        dbContext.RoomTypes.Add(roomType);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        RoomTypeResponse response = roomType.ToResponse();
+        return CreatedAtAction(nameof(GetRoomTypes), new { id }, response);
+    }
+
+    private Task<bool> HotelExistsAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.Hotels
+            .AsNoTracking()
+            .AnyAsync(h => h.Id == id, cancellationToken);
 }

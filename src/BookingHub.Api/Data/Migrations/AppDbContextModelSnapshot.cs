@@ -57,6 +57,61 @@ namespace BookingHub.Api.Data.Migrations
                             t.HasCheckConstraint("CK_hotels_stars", "\"Stars\" >= 1 AND \"Stars\" <= 5");
                         });
                 });
+
+            modelBuilder.Entity("BookingHub.Api.Entities.RoomType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Capacity")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("HotelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<decimal>("PricePerNight")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HotelId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("room_types", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_room_types_capacity", "\"Capacity\" >= 1");
+
+                            t.HasCheckConstraint("CK_room_types_count", "\"Count\" >= 0");
+
+                            t.HasCheckConstraint("CK_room_types_price", "\"PricePerNight\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("BookingHub.Api.Entities.RoomType", b =>
+                {
+                    b.HasOne("BookingHub.Api.Entities.Hotel", "Hotel")
+                        .WithMany("RoomTypes")
+                        .HasForeignKey("HotelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Hotel");
+                });
+
+            modelBuilder.Entity("BookingHub.Api.Entities.Hotel", b =>
+                {
+                    b.Navigation("RoomTypes");
+                });
 #pragma warning restore 612, 618
         }
     }
