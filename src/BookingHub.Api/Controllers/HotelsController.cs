@@ -8,7 +8,7 @@ namespace BookingHub.Api.Controllers;
 
 [ApiController]
 [Route("hotels")]
-public class HotelsController(AppDbContext dbContext) : ControllerBase
+public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<HotelResponse>>(StatusCodes.Status200OK)]
@@ -21,6 +21,90 @@ public class HotelsController(AppDbContext dbContext) : ControllerBase
             .ToListAsync(cancellationToken);
 
         return Ok(hotels);
+    }
+
+    [HttpGet("search")]
+    [ProducesResponseType<PagedResponse<HotelSearchItemResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PagedResponse<HotelSearchItemResponse>>> Search(
+        [FromQuery] SearchHotelsRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.CheckIn.HasValue != request.CheckOut.HasValue)
+        {
+            ModelState.AddModelError(
+                nameof(request.CheckIn),
+                "Both checkIn and checkOut must be provided together.");
+            return ValidationProblem(ModelState);
+        }
+
+        int? nights = null;
+        if (request.CheckIn.HasValue && request.CheckOut.HasValue)
+        {
+            DateOnly today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+            if (request.CheckIn.Value < today)
+            {
+                ModelState.AddModelError(nameof(request.CheckIn), "Check-in date cannot be in the past.");
+            }
+
+            if (request.CheckOut.Value <= request.CheckIn.Value)
+            {
+                ModelState.AddModelError(nameof(request.CheckOut), "Check-out date must be after check-in date.");
+            }
+
+            if (!ModelState.IsValid)
+            {
+                return ValidationProblem(ModelState);
+            }
+
+            nights = request.CheckOut.Value.DayNumber - request.CheckIn.Value.DayNumber;
+        }
+
+        int guests = request.Guests ?? 1;
+        int page = request.Page ?? 1;
+        int pageSize = request.PageSize ?? 10;
+
+        IQueryable<Hotel> query = dbContext.Hotels.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(request.City))
+        {
+            string cityFilter = request.City.Trim().ToLower();
+            query = query.Where(h => h.City.ToLower().Contains(cityFilter));
+        }
+
+        query = query.Where(h => h.RoomTypes.Any(rt => rt.Capacity >= guests && rt.Count > 0));
+
+        int totalCount = await query.CountAsync(cancellationToken);
+
+        List<HotelSearchItemResponse> items = await query
+            .OrderByDescending(h => h.Stars)
+            .ThenBy(h => h.Name)
+            .ThenBy(h => h.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(h => new HotelSearchItemResponse(
+                h.Id,
+                h.Name,
+                h.City,
+                h.Address,
+                h.Stars,
+                h.Description,
+                h.RoomTypes
+                    .Where(rt => rt.Capacity >= guests && rt.Count > 0)
+                    .OrderBy(rt => rt.PricePerNight)
+                    .ThenBy(rt => rt.Name)
+                    .Select(rt => new AvailableRoomTypeResponse(
+                        rt.Id,
+                        rt.Name,
+                        rt.Capacity,
+                        rt.PricePerNight,
+                        rt.Count,
+                        nights.HasValue ? nights.Value * rt.PricePerNight : null))
+                    .ToList()))
+            .ToListAsync(cancellationToken);
+
+        int totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
+        return Ok(new PagedResponse<HotelSearchItemResponse>(items, page, pageSize, totalCount, totalPages));
     }
 
     [HttpGet("{id:guid}")]
