@@ -1,6 +1,7 @@
 using BookingHub.Api.Data;
 using BookingHub.Api.Dtos;
 using BookingHub.Api.Entities;
+using BookingHub.Api.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -72,36 +73,132 @@ public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider)
             query = query.Where(h => h.City.ToLower().Contains(cityFilter));
         }
 
-        query = query.Where(h => h.RoomTypes.Any(rt => rt.Capacity >= guests && rt.Count > 0));
+        if (request.CheckIn.HasValue && request.CheckOut.HasValue)
+        {
+            DateOnly from = request.CheckIn.Value;
+            DateOnly to = request.CheckOut.Value;
+
+            query = query.Where(h => h.RoomTypes.Any(rt =>
+                rt.Capacity >= guests &&
+                rt.Count > 0 &&
+                dbContext.Bookings.Count(b =>
+                    b.RoomTypeId == rt.Id &&
+                    b.Status != BookingStatus.Cancelled &&
+                    b.CheckIn <= from &&
+                    from < b.CheckOut) < rt.Count &&
+                !dbContext.Bookings.Any(s =>
+                    s.RoomTypeId == rt.Id &&
+                    s.Status != BookingStatus.Cancelled &&
+                    s.CheckIn > from &&
+                    s.CheckIn < to &&
+                    dbContext.Bookings.Count(b =>
+                        b.RoomTypeId == rt.Id &&
+                        b.Status != BookingStatus.Cancelled &&
+                        b.CheckIn <= s.CheckIn &&
+                        s.CheckIn < b.CheckOut) >= rt.Count)));
+        }
+        else
+        {
+            query = query.Where(h => h.RoomTypes.Any(rt => rt.Capacity >= guests && rt.Count > 0));
+        }
 
         int totalCount = await query.CountAsync(cancellationToken);
 
-        List<HotelSearchItemResponse> items = await query
+        var pagedHotels = await query
             .OrderByDescending(h => h.Stars)
             .ThenBy(h => h.Name)
             .ThenBy(h => h.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(h => new HotelSearchItemResponse(
+            .Select(h => new
+            {
                 h.Id,
                 h.Name,
                 h.City,
                 h.Address,
                 h.Stars,
                 h.Description,
-                h.RoomTypes
+                RoomTypes = h.RoomTypes
                     .Where(rt => rt.Capacity >= guests && rt.Count > 0)
                     .OrderBy(rt => rt.PricePerNight)
                     .ThenBy(rt => rt.Name)
-                    .Select(rt => new AvailableRoomTypeResponse(
+                    .Select(rt => new
+                    {
                         rt.Id,
                         rt.Name,
                         rt.Capacity,
                         rt.PricePerNight,
-                        rt.Count,
-                        nights.HasValue ? nights.Value * rt.PricePerNight : null))
-                    .ToList()))
+                        rt.Count
+                    })
+                    .ToList()
+            })
             .ToListAsync(cancellationToken);
+
+        Dictionary<Guid, List<(DateOnly CheckIn, DateOnly CheckOut)>> bookingsByRoomType = new();
+        if (request.CheckIn.HasValue && request.CheckOut.HasValue && pagedHotels.Count > 0)
+        {
+            DateOnly from = request.CheckIn.Value;
+            DateOnly to = request.CheckOut.Value;
+            List<Guid> roomTypeIds = pagedHotels
+                .SelectMany(h => h.RoomTypes.Select(rt => rt.Id))
+                .ToList();
+
+            var overlapping = await dbContext.Bookings
+                .AsNoTracking()
+                .Where(b =>
+                    roomTypeIds.Contains(b.RoomTypeId) &&
+                    b.Status != BookingStatus.Cancelled &&
+                    b.CheckIn < to &&
+                    b.CheckOut > from)
+                .Select(b => new { b.RoomTypeId, b.CheckIn, b.CheckOut })
+                .ToListAsync(cancellationToken);
+
+            bookingsByRoomType = overlapping
+                .GroupBy(b => b.RoomTypeId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(x => (x.CheckIn, x.CheckOut)).ToList());
+        }
+
+        List<HotelSearchItemResponse> items = pagedHotels
+            .Select(h =>
+            {
+                List<AvailableRoomTypeResponse> availableRoomTypes = h.RoomTypes
+                    .Select(rt =>
+                    {
+                        int availableCount = rt.Count;
+                        if (request.CheckIn.HasValue && request.CheckOut.HasValue)
+                        {
+                            List<(DateOnly CheckIn, DateOnly CheckOut)> active =
+                                bookingsByRoomType.GetValueOrDefault(rt.Id) ?? [];
+                            int maxOccupied = RoomAvailability.GetMaxOccupiedRooms(
+                                request.CheckIn.Value,
+                                request.CheckOut.Value,
+                                active);
+                            availableCount = rt.Count - maxOccupied;
+                        }
+
+                        return new AvailableRoomTypeResponse(
+                            rt.Id,
+                            rt.Name,
+                            rt.Capacity,
+                            rt.PricePerNight,
+                            availableCount,
+                            nights.HasValue ? nights.Value * rt.PricePerNight : null);
+                    })
+                    .Where(rt => rt.AvailableCount > 0)
+                    .ToList();
+
+                return new HotelSearchItemResponse(
+                    h.Id,
+                    h.Name,
+                    h.City,
+                    h.Address,
+                    h.Stars,
+                    h.Description,
+                    availableRoomTypes);
+            })
+            .ToList();
 
         int totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
         return Ok(new PagedResponse<HotelSearchItemResponse>(items, page, pageSize, totalCount, totalPages));
@@ -176,6 +273,20 @@ public class HotelsController(AppDbContext dbContext, TimeProvider timeProvider)
         if (hotel is null)
         {
             return NotFound();
+        }
+
+        bool hasBookings = await dbContext.Bookings
+            .AsNoTracking()
+            .AnyAsync(b => b.RoomType.HotelId == id, cancellationToken);
+
+        if (hasBookings)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Hotel has bookings",
+                Detail = "Cannot delete a hotel that has existing bookings.",
+                Status = StatusCodes.Status409Conflict
+            });
         }
 
         dbContext.Hotels.Remove(hotel);

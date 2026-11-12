@@ -10,4 +10,5 @@ public class RoomType
     public int Count { get; set; }
 
     public Hotel Hotel { get; set; } = null!;
+    public ICollection<Booking> Bookings { get; set; } = [];
 }

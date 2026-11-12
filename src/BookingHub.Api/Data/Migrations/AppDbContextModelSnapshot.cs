@@ -22,6 +22,63 @@ namespace BookingHub.Api.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("BookingHub.Api.Entities.Booking", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("CheckIn")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("CheckOut")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GuestEmail")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<string>("GuestName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("Guests")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RoomTypeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<decimal>("TotalPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoomTypeId", "CheckIn", "CheckOut");
+
+                    b.ToTable("bookings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_bookings_dates", "\"CheckOut\" > \"CheckIn\"");
+
+                            t.HasCheckConstraint("CK_bookings_guests", "\"Guests\" >= 1");
+
+                            t.HasCheckConstraint("CK_bookings_total_price", "\"TotalPrice\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("BookingHub.Api.Entities.Hotel", b =>
                 {
                     b.Property<Guid>("Id")
@@ -97,6 +154,17 @@ namespace BookingHub.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BookingHub.Api.Entities.Booking", b =>
+                {
+                    b.HasOne("BookingHub.Api.Entities.RoomType", "RoomType")
+                        .WithMany("Bookings")
+                        .HasForeignKey("RoomTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("RoomType");
+                });
+
             modelBuilder.Entity("BookingHub.Api.Entities.RoomType", b =>
                 {
                     b.HasOne("BookingHub.Api.Entities.Hotel", "Hotel")
@@ -111,6 +179,11 @@ namespace BookingHub.Api.Data.Migrations
             modelBuilder.Entity("BookingHub.Api.Entities.Hotel", b =>
                 {
                     b.Navigation("RoomTypes");
+                });
+
+            modelBuilder.Entity("BookingHub.Api.Entities.RoomType", b =>
+                {
+                    b.Navigation("Bookings");
                 });
 #pragma warning restore 612, 618
         }
