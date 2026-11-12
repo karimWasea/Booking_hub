@@ -1,0 +1,122 @@
+@baseUrl = http://localhost:5241
+@checkIn = 2027-01-10
+@checkOut = 2027-01-13
+
+### 1. OpenAPI Specification
+GET {{baseUrl}}/openapi/v1.json
+Accept: application/json
+
+### 2. List all hotels (includes 10 seeded hotels in 3 cities)
+GET {{baseUrl}}/hotels
+Accept: application/json
+
+### 3. Get a seeded hotel by ID
+GET {{baseUrl}}/hotels/01950000-0000-7000-8000-000000000001
+Accept: application/json
+
+### 4. Search hotels by city, dates, guests, and paging
+GET {{baseUrl}}/hotels/search?city=Cairo&checkIn={{checkIn}}&checkOut={{checkOut}}&guests=2&page=1&pageSize=5
+Accept: application/json
+
+### 5. Search hotels across all cities (empty optional filters)
+GET {{baseUrl}}/hotels/search?city=&checkIn=&checkOut=&guests=&page=1&pageSize=10
+Accept: application/json
+
+### 6. List room types for a seeded hotel
+GET {{baseUrl}}/hotels/01950000-0000-7000-8000-000000000001/room-types
+Accept: application/json
+
+### 7. Create a new hotel
+# @name createHotel
+POST {{baseUrl}}/hotels
+Content-Type: application/json
+
+{
+  "name": "Giza Pyramids View Hotel",
+  "city": "Cairo",
+  "address": "7 Nazlet El Semman Rd",
+  "stars": 4,
+  "description": "Rooftop terrace overlooking the Great Pyramids"
+}
+
+### 8. Update the created hotel
+@createdHotelId = {{createHotel.response.body.id}}
+PUT {{baseUrl}}/hotels/{{createdHotelId}}
+Content-Type: application/json
+
+{
+  "name": "Giza Pyramids Horizon Hotel",
+  "city": "Cairo",
+  "address": "7 Nazlet El Semman Rd",
+  "stars": 5,
+  "description": "Newly renovated rooftop terrace overlooking the Great Pyramids"
+}
+
+### 9. Add a room type to the created hotel
+# @name createRoomType
+POST {{baseUrl}}/hotels/{{createdHotelId}}/room-types
+Content-Type: application/json
+
+{
+  "name": "Deluxe Double",
+  "capacity": 2,
+  "pricePerNight": 175.00,
+  "count": 5
+}
+
+### 10. Create a booking (3 nights x 175.00 = 525.00)
+# @name createBooking
+@roomTypeId = {{createRoomType.response.body.id}}
+POST {{baseUrl}}/bookings
+Content-Type: application/json
+
+{
+  "roomTypeId": "{{roomTypeId}}",
+  "guestName": "Karim Naser",
+  "guestEmail": "karim@example.com",
+  "checkIn": "{{checkIn}}",
+  "checkOut": "{{checkOut}}",
+  "guests": 2
+}
+
+### 11. View booking by ID
+@bookingId = {{createBooking.response.body.id}}
+GET {{baseUrl}}/bookings/{{bookingId}}
+Accept: application/json
+
+### 12. Cancel booking
+POST {{baseUrl}}/bookings/{{bookingId}}/cancel
+Accept: application/json
+
+### 13. Attempt to cancel an already-cancelled booking (expects 409 Conflict ProblemDetails)
+POST {{baseUrl}}/bookings/{{bookingId}}/cancel
+Accept: application/json
+
+### 14. Create a fresh hotel with a room type and delete it (cascades room types, expects 204)
+# @name tempHotel
+POST {{baseUrl}}/hotels
+Content-Type: application/json
+
+{
+  "name": "Temporary Test Hotel",
+  "city": "Alexandria",
+  "address": "100 Corniche Rd",
+  "stars": 3
+}
+
+### 15. Delete temporary hotel (204 No Content)
+@tempHotelId = {{tempHotel.response.body.id}}
+DELETE {{baseUrl}}/hotels/{{tempHotelId}}
+
+### 16. Validation error example (past check-in & invalid email -> 400 ValidationProblemDetails)
+POST {{baseUrl}}/bookings
+Content-Type: application/json
+
+{
+  "roomTypeId": "01950000-0000-7000-8100-000000000102",
+  "guestName": "",
+  "guestEmail": "not-an-email",
+  "checkIn": "2020-01-01",
+  "checkOut": "2020-01-01",
+  "guests": 0
+}

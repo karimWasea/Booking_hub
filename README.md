@@ -2,23 +2,19 @@
 
 A hotel booking backend built progressively from a simple CRUD API (**V1**) through Clean Architecture, DDD, CQRS, and Modular Monolith to Microservices on Kubernetes (**V10**).
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 10-version, 100-task learning roadmap.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 10-version, 100-task learning roadmap, and [docs/learning-notes.md](docs/learning-notes.md) for version notes.
 
-## Current Status: V1 (Tasks T01–T05)
+## V1 – Simple CRUD API (Tasks T01–T10)
 
-- **T01** – Solution (`BookingHub.sln`), `src/BookingHub.Api` (.NET 10 Web API with Controllers), Git setup, `.gitignore`, `.editorconfig`, and Scalar OpenAPI UI.
-- **T02** – PostgreSQL 17 running in Docker with a named volume and connection string stored via .NET User Secrets.
-- **T03** – `Hotel` entity, `AppDbContext`, and initial EF Core migration applied to PostgreSQL.
-- **T04** – Hotels CRUD endpoints (`GET /hotels`, `GET /hotels/{id}`, `POST /hotels`, `PUT /hotels/{id}`, `DELETE /hotels/{id}`) using request/response DTOs.
-- **T05** – `RoomType` entity (one-to-many with `Hotel`), `GET /hotels/{id}/room-types`, `POST /hotels/{id}/room-types`, and documented cascade delete behavior.
+V1 implements a complete single-project hotel booking REST API with EF Core, PostgreSQL, FluentValidation, RFC 7807 `ProblemDetails`, global exception handling, seed data, and Scalar OpenAPI documentation.
 
 ## Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - [Docker](https://www.docker.com/products/docker-desktop/)
-- EF Core CLI tool (`dotnet tool install --global dotnet-ef`)
+- Optional: `dotnet-ef` CLI (`dotnet tool install --global dotnet-ef`)
 
-## Getting Started
+## Quick Start (5 Minutes)
 
 ### 1. Start PostgreSQL in Docker
 
@@ -40,11 +36,11 @@ Verify PostgreSQL is ready:
 docker exec bookinghub-postgres pg_isready -U postgres -d bookinghub
 ```
 
-You can also connect from pgAdmin or DBeaver using `localhost:5432`, database `bookinghub`, user `postgres`.
+Connect from pgAdmin or DBeaver using `localhost:5432`, database `bookinghub`, user `postgres`.
 
 ### 2. Configure the Connection String
 
-Store the development connection string in .NET User Secrets (never commit real passwords):
+Store the development connection string in .NET User Secrets (never commit passwords):
 
 ```bash
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" \
@@ -52,25 +48,40 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" \
   --project src/BookingHub.Api
 ```
 
-Alternatively, you can provide `ConnectionStrings__DefaultConnection` as an environment variable or place it in an uncommitted local `appsettings.Development.json`.
+Alternatively, pass `ConnectionStrings__DefaultConnection` as an environment variable or use an uncommitted local `appsettings.Development.json`.
 
-### 3. Apply EF Core Migrations
-
-```bash
-dotnet ef database update --project src/BookingHub.Api
-```
-
-### 4. Run the API & Explore OpenAPI
+### 3. Run the API
 
 ```bash
 dotnet run --project src/BookingHub.Api
 ```
 
-- OpenAPI document: `http://localhost:5241/openapi/v1.json`
-- Scalar OpenAPI UI: `http://localhost:5241/scalar/v1`
+In `Development`, startup automatically applies pending EF Core migrations and seeds **10 hotels across 3 cities** (`Cairo`, `Alexandria`, `Sharm El Sheikh`) with room types (`Single`, `Double`, `Suite`, etc.) when the `hotels` table is empty.
 
-## Design Notes (V1)
+### 4. Try the Endpoints
 
-### Deleting a Hotel with Room Types (`DeleteBehavior.Cascade`)
+- **Scalar OpenAPI UI:** `http://localhost:5241/scalar/v1`
+- **OpenAPI JSON:** `http://localhost:5241/openapi/v1.json`
+- **HTTP Requests File:** [BookingHub.http](BookingHub.http) (covers every endpoint and error scenario)
 
-In T05, deleting a hotel cascades to its `RoomType` records. At this stage of V1, `RoomType` is strictly owned by `Hotel` and has no independent lifecycle or booking references yet, so cascade delete keeps administration straightforward without leaving orphaned room types in the database. Once `Booking` records are introduced (T07+), this behavior should be revisited (e.g., restricting deletion when bookings exist or switching to soft delete) to preserve reservation history.
+## Endpoints
+
+| Method | Route | Description | Status Codes |
+|---|---|---|---|
+| `GET` | `/hotels` | List all hotels | `200` |
+| `GET` | `/hotels/{id}` | Get hotel by ID | `200`, `404` |
+| `POST` | `/hotels` | Create a hotel | `201` (`Location`), `400` |
+| `PUT` | `/hotels/{id}` | Update a hotel | `200`, `400`, `404` |
+| `DELETE` | `/hotels/{id}` | Delete a hotel (cascades room types if no bookings exist) | `204`, `404`, `409` |
+| `GET` | `/hotels/{id}/room-types` | List room types for a hotel | `200`, `404` |
+| `POST` | `/hotels/{id}/room-types` | Add a room type to a hotel | `201` (`Location`), `400`, `404`, `409` |
+| `GET` | `/hotels/search` | Search available hotels by `city`, `checkIn`, `checkOut`, `guests`, `page`, `pageSize` | `200`, `400` |
+| `POST` | `/bookings` | Reserve a room type (`totalPrice = nights × pricePerNight`) | `201` (`Location`), `400`, `404`, `409` |
+| `GET` | `/bookings/{id}` | Get booking details | `200`, `404` |
+| `POST` | `/bookings/{id}/cancel` | Cancel a confirmed booking before check-in | `200`, `404`, `409` |
+
+## Key Design Notes
+
+- **Hotel deletion & bookings:** `Hotel → RoomType` uses `DeleteBehavior.Cascade` so deleting an unused hotel removes its owned room types cleanly, while `RoomType → Booking` uses `DeleteBehavior.Restrict` and `DELETE /hotels/{id}` returns `409 Conflict` if any booking exists so reservation history is never silently destroyed.
+- **Overbooking prevention:** `POST /bookings` locks the target `room_types` row inside a database transaction (`SELECT ... FOR UPDATE`) and checks peak per-night occupancy across `[CheckIn, CheckOut)` before inserting.
+- **Validation & Errors:** All requests are validated via FluentValidation (`ValidationActionFilter`), and every 4xx/5xx error returns RFC 7807 `ProblemDetails` without leaking stack traces (`GlobalExceptionHandler`).

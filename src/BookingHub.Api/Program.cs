@@ -47,6 +47,13 @@ app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
+    using (IServiceScope scope = app.Services.CreateScope())
+    {
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await dbContext.Database.MigrateAsync();
+        await DbSeeder.SeedAsync(dbContext);
+    }
+
     app.MapOpenApi();
     app.MapScalarApiReference(options =>
     {
