@@ -61,6 +61,7 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
         RoomType? roomType = await dbContext.RoomTypes
             .FromSqlInterpolated($"SELECT * FROM room_types WHERE \"Id\" = {request.RoomTypeId} FOR UPDATE")
             .Include(rt => rt.Hotel)
+            .OrderBy(rt => rt.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
         if (roomType is null)
@@ -127,5 +128,49 @@ public class BookingsController(AppDbContext dbContext, TimeProvider timeProvide
 
         BookingResponse response = booking.ToResponse(roomType.Hotel, roomType);
         return CreatedAtAction(nameof(GetById), new { id = booking.Id }, response);
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    [ProducesResponseType<BookingResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<BookingResponse>> Cancel(Guid id, CancellationToken cancellationToken)
+    {
+        Booking? booking = await dbContext.Bookings
+            .Include(b => b.RoomType)
+            .ThenInclude(rt => rt.Hotel)
+            .FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
+
+        if (booking is null)
+        {
+            return NotFound();
+        }
+
+        if (booking.Status == BookingStatus.Cancelled)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Booking already cancelled",
+                Detail = $"Booking '{id}' has already been cancelled.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
+        DateOnly today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        if (today > booking.CheckIn)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Cannot cancel booking after check-in",
+                Detail = $"Booking '{id}' cannot be cancelled after its check-in date ({booking.CheckIn:yyyy-MM-dd}).",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
+        booking.Status = BookingStatus.Cancelled;
+        booking.CancelledAtUtc = timeProvider.GetUtcNow();
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return Ok(booking.ToResponse(booking.RoomType.Hotel, booking.RoomType));
     }
 }
