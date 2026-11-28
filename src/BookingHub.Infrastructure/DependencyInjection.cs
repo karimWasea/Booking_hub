@@ -14,21 +14,11 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        string? rawConnectionString = configuration.GetConnectionString("DefaultConnection");
-        if (string.IsNullOrWhiteSpace(rawConnectionString))
-        {
-            rawConnectionString = configuration["DATABASE_URL"];
-        }
-
-        if (string.IsNullOrWhiteSpace(rawConnectionString))
-        {
-            rawConnectionString = Environment.GetEnvironmentVariable("DATABASE_URL");
-        }
-
+        string? rawConnectionString = ResolveConnectionString(configuration);
         if (string.IsNullOrWhiteSpace(rawConnectionString))
         {
             throw new InvalidOperationException(
-                "Database connection string was not found. Configure 'ConnectionStrings:DefaultConnection' or 'DATABASE_URL'.");
+                "Database connection string was not found. Configure 'ConnectionStrings:DefaultConnection', 'DATABASE_URL', 'DATABASE_PRIVATE_URL', or PGHOST/PGDATABASE/PGUSER/PGPASSWORD.");
         }
 
         string connectionString = NormalizePostgresConnectionString(rawConnectionString);
@@ -44,6 +34,58 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         return services;
+    }
+
+    private static string? ResolveConnectionString(IConfiguration configuration)
+    {
+        string?[] candidates =
+        [
+            configuration.GetConnectionString("DefaultConnection"),
+            configuration["DATABASE_URL"],
+            Environment.GetEnvironmentVariable("DATABASE_URL"),
+            configuration["DATABASE_PRIVATE_URL"],
+            Environment.GetEnvironmentVariable("DATABASE_PRIVATE_URL"),
+            configuration["DATABASE_PUBLIC_URL"],
+            Environment.GetEnvironmentVariable("DATABASE_PUBLIC_URL"),
+            configuration["POSTGRES_URL"],
+            Environment.GetEnvironmentVariable("POSTGRES_URL")
+        ];
+
+        foreach (string? candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        string? pgHost = configuration["PGHOST"] ?? Environment.GetEnvironmentVariable("PGHOST");
+        string? pgDatabase = configuration["PGDATABASE"] ?? Environment.GetEnvironmentVariable("PGDATABASE");
+        string? pgUser = configuration["PGUSER"] ?? Environment.GetEnvironmentVariable("PGUSER");
+        string? pgPassword = configuration["PGPASSWORD"] ?? Environment.GetEnvironmentVariable("PGPASSWORD");
+        string? pgPort = configuration["PGPORT"] ?? Environment.GetEnvironmentVariable("PGPORT");
+
+        if (!string.IsNullOrWhiteSpace(pgHost) &&
+            !string.IsNullOrWhiteSpace(pgDatabase) &&
+            !string.IsNullOrWhiteSpace(pgUser))
+        {
+            NpgsqlConnectionStringBuilder builder = new()
+            {
+                Host = pgHost.Trim(),
+                Database = pgDatabase.Trim(),
+                Username = pgUser.Trim(),
+                Password = pgPassword ?? string.Empty
+            };
+
+            if (int.TryParse(pgPort, out int parsedPort) && parsedPort > 0)
+            {
+                builder.Port = parsedPort;
+            }
+
+            return builder.ConnectionString;
+        }
+
+        return null;
     }
 
     public static string NormalizePostgresConnectionString(string raw)

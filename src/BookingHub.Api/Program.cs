@@ -17,7 +17,7 @@ string? port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrWhiteSpace(port) &&
     string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
 {
-    builder.WebHost.UseUrls($"http://0.0.0.0:{port.Trim()}");
+    builder.WebHost.UseUrls($"http://+:{port.Trim()}");
 }
 
 builder.Host.UseSerilog((context, services, loggerConfiguration) =>
