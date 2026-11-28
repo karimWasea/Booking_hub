@@ -1,0 +1,43 @@
+<div class="app-shell">
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" routerLink="/">
+        <span class="brand-mark" aria-hidden="true">BH</span>
+        <span class="brand-copy">
+          <strong class="brand-name">BookingHub</strong>
+          <span class="brand-tag">Hospitality Platform</span>
+        </span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary navigation">
+        <a
+          class="nav-link"
+          routerLink="/"
+          routerLinkActive="nav-link-active"
+          [routerLinkActiveOptions]="{ exact: true }"
+        >
+          Explore &amp; Book
+        </a>
+        <a class="nav-link" routerLink="/bookings" routerLinkActive="nav-link-active">
+          My Booking
+        </a>
+        <a class="nav-link" routerLink="/admin" routerLinkActive="nav-link-active">
+          Admin Studio
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <router-outlet />
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>BookingHub Angular Client · Connected to ASP.NET Core V1 API</span>
+      <a href="http://localhost:5241/scalar/v1" target="_blank" rel="noopener noreferrer">
+        OpenAPI Scalar Docs ↗
+      </a>
+    </div>
+  </footer>
+</div>

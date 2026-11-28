@@ -1,0 +1,292 @@
+.hero {
+  background: linear-gradient(180deg, #ede5d8 0%, var(--bg) 100%);
+  border-bottom: 1px solid var(--border);
+  padding: 2.2rem 0 2rem;
+}
+
+.hero-inner {
+  display: grid;
+  gap: 1.4rem;
+}
+
+.hero-copy h1 {
+  margin: 0.35rem 0 0.5rem;
+  font-size: clamp(1.75rem, 3.2vw, 2.55rem);
+  line-height: 1.15;
+}
+
+.hero-copy p {
+  margin: 0;
+  color: var(--ink-secondary);
+  max-width: 62ch;
+}
+
+.search-panel {
+  padding: 1.15rem 1.25rem;
+  display: grid;
+  gap: 1rem;
+  box-shadow: var(--shadow-md);
+}
+
+.city-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.search-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr 0.65fr 0.85fr auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.search-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.results-section {
+  padding-top: 1.8rem;
+  display: grid;
+  gap: 1.15rem;
+}
+
+.results-meta {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.results-meta h2 {
+  margin: 0;
+  font-size: 1.45rem;
+}
+
+.meta-subtitle {
+  margin: 0.15rem 0 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+.hotel-list {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.hotel-card {
+  padding: 1.3rem 1.35rem;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.hotel-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.hotel-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
+.hotel-title-group h3 {
+  margin: 0;
+  font-size: 1.3rem;
+}
+
+.hotel-address {
+  margin: 0.2rem 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.hotel-description {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.94rem;
+}
+
+.hotel-price-summary {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.from-label,
+.per-night {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.from-price {
+  font-size: 1.45rem;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.room-grid {
+  display: grid;
+  gap: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.room-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.72rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.room-name-line {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.room-pricing-cta {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-left: auto;
+}
+
+.room-price-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.nightly {
+  font-size: 0.83rem;
+  color: var(--ink-muted);
+}
+
+.stay-total {
+  font-size: 0.98rem;
+  color: var(--teal);
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding-top: 0.5rem;
+}
+
+.page-indicator {
+  font-size: 0.92rem;
+  color: var(--ink-secondary);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.modal-header h2 {
+  margin: 0.2rem 0;
+  font-size: 1.35rem;
+}
+
+.modal-subtitle {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.booking-form,
+.confirmed-panel {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.quote-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.85rem 1rem;
+  background: var(--surface-warm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-top: 0.3rem;
+}
+
+.receipt-grid {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.9rem 1rem;
+  background: var(--surface-warm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.receipt-grid dt {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.receipt-grid dd {
+  margin: 0.1rem 0 0;
+}
+
+@media (max-width: 960px) {
+  .search-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .search-actions {
+    grid-column: span 2;
+    flex-direction: row;
+  }
+}
+
+@media (max-width: 560px) {
+  .search-grid,
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .search-actions {
+    grid-column: span 1;
+  }
+
+  .hotel-price-summary {
+    align-items: flex-start;
+    text-align: left;
+  }
+}

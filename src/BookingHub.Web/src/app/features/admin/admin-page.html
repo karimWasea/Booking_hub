@@ -1,0 +1,311 @@
+<div class="container admin-page">
+  <div class="admin-head">
+    <div>
+      <span class="eyebrow">Platform Administration</span>
+      <h1>Hotels &amp; Room Inventory</h1>
+      <p>Create properties, edit hotel profiles, and configure room categories.</p>
+    </div>
+
+    <button type="button" class="btn btn-primary" (click)="startCreateHotel()">
+      + New Hotel
+    </button>
+  </div>
+
+  <app-error-banner [error]="hotelsError()" />
+
+  <div class="admin-layout">
+    <aside class="card directory-panel" aria-label="Hotels directory">
+      <div class="directory-top">
+        <label class="field">
+          <span class="sr-only">Filter hotels by name or city</span>
+          <input
+            class="input"
+            type="search"
+            placeholder="Filter by name or city..."
+            [value]="filterText()"
+            (input)="onFilterChange($any($event.target).value)"
+          />
+        </label>
+        <span class="directory-count">{{ filteredHotels().length }} hotel(s)</span>
+      </div>
+
+      @if (loadingHotels()) {
+        <p class="muted-note">Loading hotels...</p>
+      } @else {
+        <div class="hotel-selector-list">
+          @for (hotel of filteredHotels(); track hotel.id) {
+            <button
+              type="button"
+              class="hotel-selector-item"
+              [class.hotel-selector-active]="selectedHotelId() === hotel.id && !isCreatingNew()"
+              (click)="selectHotel(hotel)"
+            >
+              <div class="selector-top">
+                <span class="badge badge-teal">{{ hotel.city }}</span>
+                <app-star-rating [stars]="hotel.stars" />
+              </div>
+              <strong>{{ hotel.name }}</strong>
+              <span class="selector-address">{{ hotel.address }}</span>
+            </button>
+          } @empty {
+            <p class="muted-note">No hotels match your filter.</p>
+          }
+        </div>
+      }
+    </aside>
+
+    <section class="editor-column">
+      <div class="card card-padded editor-card">
+        <div class="editor-header">
+          <div>
+            <span class="eyebrow">
+              {{ isCreatingNew() ? 'New Property' : 'Edit Property' }}
+            </span>
+            <h2>
+              {{ isCreatingNew() ? 'Create Hotel' : selectedHotel()?.name || 'Select a Hotel' }}
+            </h2>
+          </div>
+
+          @if (!isCreatingNew() && selectedHotel()) {
+            <div class="delete-zone">
+              @if (confirmingDelete()) {
+                <button
+                  type="button"
+                  class="btn btn-outline btn-sm"
+                  [disabled]="deletingHotel()"
+                  (click)="cancelDeleteHotel()"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  [disabled]="deletingHotel()"
+                  (click)="confirmDeleteHotel()"
+                >
+                  {{ deletingHotel() ? 'Deleting...' : 'Confirm Delete' }}
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="btn btn-outline btn-sm"
+                  (click)="requestDeleteHotel()"
+                >
+                  Delete Hotel
+                </button>
+              }
+            </div>
+          }
+        </div>
+
+        <app-error-banner
+          [error]="hotelActionError()"
+          [dismissible]="true"
+          (dismiss)="hotelActionError.set(null)"
+        />
+
+        @if (hotelSuccessMessage(); as msg) {
+          <div class="success-banner" role="status">
+            <span>{{ msg }}</span>
+          </div>
+        }
+
+        <form class="form-stack" [formGroup]="hotelForm" (ngSubmit)="saveHotel()">
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label">Hotel Name *</span>
+              <input
+                class="input"
+                [class.input-invalid]="getHotelFieldError('name')"
+                type="text"
+                formControlName="name"
+                placeholder="Nile Horizon Suites"
+              />
+              @if (getHotelFieldError('name'); as err) {
+                <span class="field-error">{{ err }}</span>
+              }
+            </label>
+
+            <label class="field">
+              <span class="field-label">City *</span>
+              <input
+                class="input"
+                [class.input-invalid]="getHotelFieldError('city')"
+                type="text"
+                formControlName="city"
+                placeholder="Cairo"
+              />
+              @if (getHotelFieldError('city'); as err) {
+                <span class="field-error">{{ err }}</span>
+              }
+            </label>
+          </div>
+
+          <div class="address-stars-grid">
+            <label class="field">
+              <span class="field-label">Street Address *</span>
+              <input
+                class="input"
+                [class.input-invalid]="getHotelFieldError('address')"
+                type="text"
+                formControlName="address"
+                placeholder="14 Corniche El Nil"
+              />
+              @if (getHotelFieldError('address'); as err) {
+                <span class="field-error">{{ err }}</span>
+              }
+            </label>
+
+            <label class="field">
+              <span class="field-label">Stars (1–5) *</span>
+              <select class="select" formControlName="stars">
+                <option [ngValue]="1">1 Star</option>
+                <option [ngValue]="2">2 Stars</option>
+                <option [ngValue]="3">3 Stars</option>
+                <option [ngValue]="4">4 Stars</option>
+                <option [ngValue]="5">5 Stars</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Description</span>
+            <textarea
+              class="textarea"
+              rows="3"
+              formControlName="description"
+              placeholder="Highlights, neighborhood notes, and guest amenities..."
+            ></textarea>
+            @if (getHotelFieldError('description'); as err) {
+              <span class="field-error">{{ err }}</span>
+            }
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" [disabled]="savingHotel()">
+              {{
+                savingHotel()
+                  ? 'Saving...'
+                  : isCreatingNew()
+                    ? 'Create Hotel'
+                    : 'Save Changes'
+              }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      @if (!isCreatingNew() && selectedHotel()) {
+        <div class="card card-padded rooms-card">
+          <div class="rooms-header">
+            <div>
+              <span class="eyebrow">Room Categories</span>
+              <h3>Room Types for {{ selectedHotel()?.name }}</h3>
+            </div>
+            <span class="badge badge-muted">{{ roomTypes().length }} type(s)</span>
+          </div>
+
+          <app-error-banner
+            [error]="roomTypeError()"
+            [dismissible]="true"
+            (dismiss)="roomTypeError.set(null)"
+          />
+
+          @if (roomTypeSuccess(); as msg) {
+            <div class="success-banner" role="status">
+              <span>{{ msg }}</span>
+            </div>
+          }
+
+          @if (loadingRoomTypes()) {
+            <p class="muted-note">Loading room types...</p>
+          } @else if (roomTypes().length > 0) {
+            <div class="table-wrap">
+              <table class="rooms-table">
+                <thead>
+                  <tr>
+                    <th>Room Type</th>
+                    <th>Capacity</th>
+                    <th>Price / Night</th>
+                    <th>Total Rooms</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (rt of roomTypes(); track rt.id) {
+                    <tr>
+                      <td><strong>{{ rt.name }}</strong></td>
+                      <td>{{ rt.capacity }} guest(s)</td>
+                      <td>{{ rt.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}</td>
+                      <td>{{ rt.count }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="muted-note">No room types configured yet. Add the first room category below.</p>
+          }
+
+          <form class="add-room-form" [formGroup]="roomTypeForm" (ngSubmit)="addRoomType()">
+            <h4>Add Room Type</h4>
+            <div class="room-form-grid">
+              <label class="field">
+                <span class="field-label">Name *</span>
+                <input
+                  class="input"
+                  [class.input-invalid]="getRoomTypeFieldError('name')"
+                  type="text"
+                  formControlName="name"
+                  placeholder="Deluxe Double"
+                />
+                @if (getRoomTypeFieldError('name'); as err) {
+                  <span class="field-error">{{ err }}</span>
+                }
+              </label>
+
+              <label class="field">
+                <span class="field-label">Guests *</span>
+                <input
+                  class="input"
+                  [class.input-invalid]="getRoomTypeFieldError('capacity')"
+                  type="number"
+                  formControlName="capacity"
+                  min="1"
+                  max="20"
+                />
+              </label>
+
+              <label class="field">
+                <span class="field-label">Price / Night *</span>
+                <input
+                  class="input"
+                  [class.input-invalid]="getRoomTypeFieldError('pricePerNight')"
+                  type="number"
+                  step="0.01"
+                  formControlName="pricePerNight"
+                  min="1"
+                />
+              </label>
+
+              <label class="field">
+                <span class="field-label">Rooms *</span>
+                <input
+                  class="input"
+                  [class.input-invalid]="getRoomTypeFieldError('count')"
+                  type="number"
+                  formControlName="count"
+                  min="1"
+                  max="10000"
+                />
+              </label>
+
+              <button type="submit" class="btn btn-secondary" [disabled]="addingRoomType()">
+                {{ addingRoomType() ? 'Adding...' : 'Add Room' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      }
+    </section>
+  </div>
+</div>

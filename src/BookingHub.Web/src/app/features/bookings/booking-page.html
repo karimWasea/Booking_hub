@@ -1,0 +1,162 @@
+<div class="container page-stack">
+  <div class="page-head">
+    <div>
+      <span class="eyebrow">Guest Reservations</span>
+      <h1>My Booking</h1>
+      <p>Look up a reservation by confirmation ID to review dates, price, or cancel your stay.</p>
+    </div>
+    <a class="btn btn-outline" routerLink="/">← Back to Search</a>
+  </div>
+
+  <form class="card card-padded lookup-form" [formGroup]="lookupForm" (ngSubmit)="onLookupSubmit()">
+    <label class="field lookup-input-wrap">
+      <span class="field-label">Booking Confirmation ID (GUID)</span>
+      <input
+        class="input"
+        type="text"
+        formControlName="bookingId"
+        placeholder="e.g. 01950000-0000-7000-8000-000000000001"
+      />
+    </label>
+    <button type="submit" class="btn btn-primary" [disabled]="loading()">
+      {{ loading() ? 'Looking up...' : 'Find Booking' }}
+    </button>
+  </form>
+
+  @if (bookingHistory.recent().length > 0) {
+    <section class="recent-strip" aria-label="Recent bookings on this device">
+      <span class="field-label">Recent bookings on this device</span>
+      <div class="recent-pills">
+        @for (item of bookingHistory.recent(); track item.id) {
+          <button
+            type="button"
+            class="recent-pill"
+            [class.recent-pill-active]="booking()?.id === item.id"
+            (click)="selectRecent(item.id)"
+          >
+            <span>{{ item.hotelName }} · {{ item.roomTypeName }}</span>
+            <span
+              class="badge"
+              [class.badge-teal]="item.status === 'Confirmed'"
+              [class.badge-muted]="item.status === 'Cancelled'"
+            >
+              {{ item.status }}
+            </span>
+          </button>
+        }
+      </div>
+    </section>
+  }
+
+  <app-error-banner [error]="apiError()" [dismissible]="true" (dismiss)="apiError.set(null)" />
+
+  @if (cancelSuccess()) {
+    <div class="success-banner" role="status">
+      <div>
+        <strong>Reservation cancelled.</strong> Your room inventory has been released back to availability.
+      </div>
+      <a class="btn btn-outline btn-sm" routerLink="/">Book another stay →</a>
+    </div>
+  }
+
+  @if (loading()) {
+    <div class="card card-padded">Loading booking details...</div>
+  } @else if (booking(); as current) {
+    <article class="card booking-pass">
+      <div class="pass-header">
+        <div>
+          <span
+            class="badge"
+            [class.badge-teal]="current.status === 'Confirmed'"
+            [class.badge-danger]="current.status === 'Cancelled'"
+          >
+            {{ current.status }}
+          </span>
+          <h2>{{ current.hotelName }}</h2>
+          <p class="pass-room">{{ current.roomTypeName }} · {{ current.guests }} guest(s)</p>
+        </div>
+
+        <div class="pass-total">
+          <span class="field-label">Total Stay Price</span>
+          <strong>{{ current.totalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+          <span class="nights-note">{{ current.nights }} night(s)</span>
+        </div>
+      </div>
+
+      <dl class="pass-grid">
+        <div>
+          <dt>Check-in</dt>
+          <dd>{{ current.checkIn }}</dd>
+        </div>
+        <div>
+          <dt>Check-out</dt>
+          <dd>{{ current.checkOut }}</dd>
+        </div>
+        <div>
+          <dt>Guest Name</dt>
+          <dd>{{ current.guestName }}</dd>
+        </div>
+        <div>
+          <dt>Guest Email</dt>
+          <dd>{{ current.guestEmail }}</dd>
+        </div>
+        <div>
+          <dt>Booked At (UTC)</dt>
+          <dd>{{ current.createdAtUtc | date: 'medium' : 'UTC' }}</dd>
+        </div>
+        <div>
+          <dt>Cancelled At (UTC)</dt>
+          <dd>{{ current.cancelledAtUtc ? (current.cancelledAtUtc | date: 'medium' : 'UTC') : '—' }}</dd>
+        </div>
+      </dl>
+
+      <div class="pass-footer">
+        <div class="id-copy">
+          <span class="field-label">Confirmation ID:</span>
+          <code>{{ current.id }}</code>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="copyId(current.id)">
+            {{ copied() ? 'Copied!' : 'Copy ID' }}
+          </button>
+        </div>
+
+        <div class="cancel-actions">
+          @if (current.status === 'Confirmed') {
+            @if (confirmingCancel()) {
+              <span class="confirm-prompt">Cancel this reservation?</span>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                [disabled]="cancelling()"
+                (click)="abortCancel()"
+              >
+                Keep Booking
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                [disabled]="cancelling()"
+                (click)="confirmCancel()"
+              >
+                {{ cancelling() ? 'Cancelling...' : 'Confirm Cancellation' }}
+              </button>
+            } @else {
+              <button type="button" class="btn btn-danger" (click)="requestCancel()">
+                Cancel Reservation
+              </button>
+            }
+          } @else {
+            <span class="cancelled-note">This booking is already cancelled.</span>
+          }
+        </div>
+      </div>
+    </article>
+  } @else if (!apiError()) {
+    <div class="empty-state">
+      <h3>No reservation selected</h3>
+      <p>
+        Paste a confirmation ID above or reserve a room from the search page to manage your booking here.
+      </p>
+      <a class="btn btn-primary" routerLink="/">Explore Hotels</a>
+    </div>
+  }
+</div>

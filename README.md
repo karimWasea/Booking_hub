@@ -1,22 +1,73 @@
 # BookingHub
 
+[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+
 A hotel booking backend built progressively from a simple CRUD API (**V1**) through Clean Architecture, DDD, CQRS, and Modular Monolith to Microservices on Kubernetes (**V10**).
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the full 10-version, 100-task learning roadmap, and [docs/learning-notes.md](docs/learning-notes.md) for version notes.
+- [docs/ROADMAP.md](docs/ROADMAP.md) – the full 10-version, 100-task learning roadmap
+- [docs/learning-notes.md](docs/learning-notes.md) – version-by-version notes
+- [docs/repository-and-unit-of-work.md](docs/repository-and-unit-of-work.md) – why (and when) to put repositories on top of EF Core
+- [docs/ci.md](docs/ci.md) – CI workflow and branch-protection setup
 
-## V1 – Simple CRUD API (Tasks T01–T10)
+## V2 – Clean Architecture + Docker + Tests + CI (Tasks T11–T20)
 
-V1 implements a complete single-project hotel booking REST API with EF Core, PostgreSQL, FluentValidation, RFC 7807 `ProblemDetails`, global exception handling, seed data, and Scalar OpenAPI documentation.
+V2 keeps every V1 feature but restructures the codebase around the dependency rule, adds unit and
+integration tests, and ships the API as a container image with a CI pipeline.
+
+```text
+BookingHub.Api ──────► BookingHub.Application ──────► BookingHub.Domain
+       │                        ▲
+       └──► BookingHub.Infrastructure ──┘
+```
+
+| Project | Responsibility | References |
+|---|---|---|
+| `BookingHub.Domain` | Entities, value objects and pure business rules (`BookingPolicy`, `RoomAvailability`). **Zero NuGet dependencies.** | – |
+| `BookingHub.Application` | Use cases (`HotelService`, `BookingService`), DTOs, validators, `Result`/`ServiceError`, persistence interfaces (`IHotelRepository`, `IBookingRepository`, `IUnitOfWork`) | Domain |
+| `BookingHub.Infrastructure` | EF Core `AppDbContext`, migrations, repositories, unit of work, seed data | Application |
+| `BookingHub.Api` | Thin controllers, middleware, Serilog, health checks, composition root | Application, Infrastructure |
+
+Controllers only translate HTTP to service calls and service results to status codes /
+`ProblemDetails`. Expected failures (validation, not found, conflict) travel as `Result<T>` +
+`ServiceError`; unexpected failures go through the global exception handler.
 
 ## Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- [Docker](https://www.docker.com/products/docker-desktop/)
+- [Docker](https://www.docker.com/products/docker-desktop/) (Docker Desktop with Linux containers)
+- [Node.js](https://nodejs.org/) (v22+ / v24+ with npm, for the Angular frontend)
 - Optional: `dotnet-ef` CLI (`dotnet tool install --global dotnet-ef`)
 
-## Quick Start (5 Minutes)
+## Quick Start with Docker Compose
 
-### 1. Start PostgreSQL in Docker
+The whole stack – API, PostgreSQL and pgAdmin – starts with one command:
+
+```bash
+docker compose up --build
+```
+
+| Service | URL | Notes |
+|---|---|---|
+| API | `http://localhost:8081` | Scalar UI at `/scalar/v1`, OpenAPI at `/openapi/v1.json` |
+| PostgreSQL | `localhost:5433` | database `bookinghub`, user `postgres` |
+| pgAdmin | `http://localhost:5050` | `admin@bookinghub.com` / `admin` by default |
+
+Copy `.env.example` to `.env` to override ports and credentials. PostgreSQL has a
+`pg_isready` healthcheck and the API waits for it (`depends_on: condition: service_healthy`).
+Migrations and seed data run on startup **in Development only**; the compose stack sets
+`ASPNETCORE_ENVIRONMENT=Development`.
+
+Stop the stack with:
+
+```bash
+docker compose down
+```
+
+Add `-v` to also remove the database and pgAdmin volumes.
+
+## Run Locally (without Docker Compose)
+
+### 1. Start PostgreSQL
 
 ```bash
 docker run -d \
@@ -30,17 +81,9 @@ docker run -d \
   postgres:17
 ```
 
-Verify PostgreSQL is ready:
-
-```bash
-docker exec bookinghub-postgres pg_isready -U postgres -d bookinghub
-```
-
-Connect from pgAdmin or DBeaver using `localhost:5432`, database `bookinghub`, user `postgres`.
-
 ### 2. Configure the Connection String
 
-Store the development connection string in .NET User Secrets (never commit passwords):
+Secrets never live in committed files. Use .NET User Secrets:
 
 ```bash
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" \
@@ -48,7 +91,7 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" \
   --project src/BookingHub.Api
 ```
 
-Alternatively, pass `ConnectionStrings__DefaultConnection` as an environment variable or use an uncommitted local `appsettings.Development.json`.
+Alternatively pass `ConnectionStrings__DefaultConnection` as an environment variable.
 
 ### 3. Run the API
 
@@ -56,13 +99,81 @@ Alternatively, pass `ConnectionStrings__DefaultConnection` as an environment var
 dotnet run --project src/BookingHub.Api
 ```
 
-In `Development`, startup automatically applies pending EF Core migrations and seeds **10 hotels across 3 cities** (`Cairo`, `Alexandria`, `Sharm El Sheikh`) with room types (`Single`, `Double`, `Suite`, etc.) when the `hotels` table is empty.
+In `Development`, startup applies pending migrations and seeds **10 hotels across 3 cities**
+(`Cairo`, `Alexandria`, `Sharm El Sheikh`) when the `hotels` table is empty.
 
 ### 4. Try the Endpoints
 
 - **Scalar OpenAPI UI:** `http://localhost:5241/scalar/v1`
 - **OpenAPI JSON:** `http://localhost:5241/openapi/v1.json`
-- **HTTP Requests File:** [BookingHub.http](BookingHub.http) (covers every endpoint and error scenario)
+- **Health:** `http://localhost:5241/health/live` and `http://localhost:5241/health/ready`
+- **HTTP requests file:** [BookingHub.http](BookingHub.http)
+
+## Run the Angular Frontend
+
+In a second terminal (with the API running on `http://localhost:5241`):
+
+```bash
+cd src/BookingHub.Web
+npm install
+npm start
+```
+
+Open **`http://localhost:4200`** (`proxy.conf.json` forwards `/api/*` to the API):
+
+- **Explore & Book (`/`):** filter hotels by city, dates and guests with live availability,
+  server-side pagination and a reservation modal (`POST /bookings`).
+- **My Booking (`/bookings`):** look up a reservation by confirmation ID and cancel it
+  (`POST /bookings/{id}/cancel`).
+- **Admin Studio (`/admin`):** create, edit and delete hotels and configure room types, with
+  `ProblemDetails` validation and conflict errors shown inline.
+
+Run frontend unit tests with:
+
+```bash
+cd src/BookingHub.Web
+npm test -- --watch=false
+```
+
+## Configuration
+
+| Setting | Default | Description |
+|---|---|---|
+| `ConnectionStrings:DefaultConnection` | – (required) | PostgreSQL connection string. Use user-secrets or env vars. |
+| `Booking:MaxNights` | `30` | Maximum nights per booking (validated `1–365` on startup). |
+| `Booking:CancellationHours` | `24` (base/Production), `0` (Development) | Hours before the end of the check-in day when cancellation closes. `0` preserves V1 behaviour. |
+| `Cors:AllowedOrigins` | `http://localhost:4200`, `https://localhost:4200` | Allowed frontend origins. |
+
+`BookingOptions` is bound with the Options pattern and validated on startup, so an invalid value
+fails fast instead of surfacing on the first request.
+
+## Tests
+
+```bash
+dotnet test tests/BookingHub.UnitTests/BookingHub.UnitTests.csproj
+dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj
+```
+
+- **Unit tests (28):** xUnit + Shouldly. Cover overlapping dates / half-open intervals, peak
+  occupancy, price calculation, max nights and the cancellation deadline (including the exact
+  boundary).
+- **Integration tests (5):** `WebApplicationFactory<Program>` + Testcontainers PostgreSQL. Cover
+  the full flow create hotel → search → book → cancel, health endpoints, validation errors,
+  unknown room types and the max-nights rule. Every run starts from a fresh database container,
+  so Docker must be running.
+
+## Health Checks
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health/live` | Liveness – the process is up. No dependency checks. |
+| `GET /health/ready` | Readiness – checks PostgreSQL through EF Core. Returns `503` when the database is unreachable. |
+
+## Logging
+
+Serilog writes compact JSON to stdout. Every request log includes the request id, trace id, HTTP
+method, path, status code, elapsed milliseconds, client IP and user agent. The same JSON stream is
+ready for any container log collector.
 
 ## Endpoints
 
@@ -78,10 +189,42 @@ In `Development`, startup automatically applies pending EF Core migrations and s
 | `GET` | `/hotels/search` | Search available hotels by `city`, `checkIn`, `checkOut`, `guests`, `page`, `pageSize` | `200`, `400` |
 | `POST` | `/bookings` | Reserve a room type (`totalPrice = nights × pricePerNight`) | `201` (`Location`), `400`, `404`, `409` |
 | `GET` | `/bookings/{id}` | Get booking details | `200`, `404` |
-| `POST` | `/bookings/{id}/cancel` | Cancel a confirmed booking before check-in | `200`, `404`, `409` |
+| `POST` | `/bookings/{id}/cancel` | Cancel a confirmed booking before the cancellation deadline | `200`, `404`, `409` |
+| `GET` | `/health/live` | Liveness probe | `200` |
+| `GET` | `/health/ready` | Readiness probe (PostgreSQL) | `200`, `503` |
+
+## Docker Image
+
+The multi-stage `Dockerfile` builds with the .NET 10 SDK and runs on the Alpine ASP.NET runtime as
+the built-in non-root `app` user (uid `1654`). The local image is about **197 MB**, below the
+250 MB CI gate. `.dockerignore` keeps build outputs, the frontend, tests and docs out of the
+build context.
+
+```bash
+docker build -t bookinghub-api:local .
+docker run --rm --entrypoint id bookinghub-api:local   # uid=1654(app)
+```
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push and pull request to `main`:
+
+1. restore, build in `Release`, run unit tests and integration tests (Testcontainers PostgreSQL)
+2. build the Docker image and fail if it is 250 MiB or larger
+
+See [docs/ci.md](docs/ci.md) for branch-protection steps. The badge at the top uses
+`OWNER/REPO` as a placeholder until a GitHub remote is configured.
 
 ## Key Design Notes
 
-- **Hotel deletion & bookings:** `Hotel → RoomType` uses `DeleteBehavior.Cascade` so deleting an unused hotel removes its owned room types cleanly, while `RoomType → Booking` uses `DeleteBehavior.Restrict` and `DELETE /hotels/{id}` returns `409 Conflict` if any booking exists so reservation history is never silently destroyed.
-- **Overbooking prevention:** `POST /bookings` locks the target `room_types` row inside a database transaction (`SELECT ... FOR UPDATE`) and checks peak per-night occupancy across `[CheckIn, CheckOut)` before inserting.
-- **Validation & Errors:** All requests are validated via FluentValidation (`ValidationActionFilter`), and every 4xx/5xx error returns RFC 7807 `ProblemDetails` without leaking stack traces (`GlobalExceptionHandler`).
+- **Dependency rule:** Domain has no NuGet packages, Application depends only on Domain,
+  Infrastructure implements Application ports, and Api wires everything together.
+- **Hotel deletion & bookings:** `Hotel → RoomType` uses `DeleteBehavior.Cascade` so deleting an
+  unused hotel removes its owned room types cleanly, while `RoomType → Booking` uses
+  `DeleteBehavior.Restrict` and `DELETE /hotels/{id}` returns `409 Conflict` if any booking exists,
+  so reservation history is never silently destroyed.
+- **Overbooking prevention:** `POST /bookings` locks the target `room_types` row inside a database
+  transaction (`SELECT ... FOR UPDATE`) and checks peak per-night occupancy across
+  `[CheckIn, CheckOut)` before inserting.
+- **Validation & errors:** requests are validated with FluentValidation; every 4xx/5xx error
+  returns RFC 7807 `ProblemDetails` without leaking stack traces.

@@ -1,0 +1,379 @@
+<section class="hero">
+  <div class="container hero-inner">
+    <div class="hero-copy">
+      <span class="eyebrow">Instant Room Availability</span>
+      <h1>Find and reserve curated hotels across Egypt</h1>
+      <p>
+        Live inventory backed by pessimistic database locking so the last suite is never double-booked.
+      </p>
+    </div>
+
+    <form class="card search-panel" [formGroup]="searchForm" (ngSubmit)="onSearchSubmit()">
+      <div class="city-chips" role="group" aria-label="Popular destinations">
+        @for (cityOption of quickCities; track cityOption) {
+          <button
+            type="button"
+            class="chip"
+            [class.chip-active]="activeCityChip() === cityOption"
+            (click)="selectCity(cityOption)"
+          >
+            {{ cityOption || 'All Cities' }}
+          </button>
+        }
+      </div>
+
+      <div class="search-grid">
+        <label class="field">
+          <span class="field-label">Destination city</span>
+          <input
+            class="input"
+            type="text"
+            formControlName="city"
+            placeholder="e.g. Cairo, Alexandria..."
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Check-in</span>
+          <input class="input" type="date" formControlName="checkIn" [min]="todayIso" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Check-out</span>
+          <input class="input" type="date" formControlName="checkOut" [min]="todayIso" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Guests</span>
+          <input class="input" type="number" formControlName="guests" min="1" max="20" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Per page</span>
+          <select class="select" formControlName="pageSize" (change)="onSearchSubmit()">
+            <option [ngValue]="5">5 hotels</option>
+            <option [ngValue]="10">10 hotels</option>
+            <option [ngValue]="20">20 hotels</option>
+          </select>
+        </label>
+
+        <div class="search-actions">
+          <button type="submit" class="btn btn-primary" [disabled]="loading()">
+            {{ loading() ? 'Searching...' : 'Search stays' }}
+          </button>
+          @if (searchForm.controls.checkIn.value || searchForm.controls.checkOut.value) {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="clearDates()">
+              Clear dates
+            </button>
+          } @else {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="applySampleDates()">
+              Use upcoming dates
+            </button>
+          }
+        </div>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="container results-section">
+  <app-error-banner
+    [error]="searchError()"
+    [dismissible]="true"
+    (dismiss)="searchError.set(null)"
+  />
+
+  <div class="results-meta">
+    <div>
+      <h2>Available Stays</h2>
+      <p class="meta-subtitle">
+        Showing {{ items().length }} of {{ totalCount() }} hotel(s)
+        @if (activeNights() > 0) {
+          · {{ activeNights() }} night(s)
+        } @else {
+          · Capacity view (pick dates to lock live stay pricing)
+        }
+      </p>
+    </div>
+
+    <a class="btn btn-outline btn-sm" routerLink="/admin">Manage Hotels in Studio →</a>
+  </div>
+
+  @if (loading() && items().length === 0) {
+    <div class="card card-padded loading-card">Loading matching hotels and rooms...</div>
+  } @else if (items().length === 0 && !searchError()) {
+    <div class="empty-state">
+      <h3>No matching rooms found</h3>
+      <p>
+        Try broadening your city filter, reducing guest count, or choosing different check-in dates.
+      </p>
+      <button type="button" class="btn btn-outline" (click)="selectCity('')">
+        Reset to All Cities
+      </button>
+    </div>
+  } @else {
+    <div class="hotel-list">
+      @for (hotel of items(); track hotel.id) {
+        <article class="card hotel-card">
+          <div class="hotel-header">
+            <div class="hotel-title-group">
+              <div class="hotel-badges">
+                <span class="badge badge-teal">{{ hotel.city }}</span>
+                <app-star-rating [stars]="hotel.stars" [showLabel]="true" />
+              </div>
+              <h3>{{ hotel.name }}</h3>
+              <p class="hotel-address">{{ hotel.address }}</p>
+            </div>
+
+            <div class="hotel-price-summary">
+              @if (hotel.roomTypes.length > 0) {
+                <span class="from-label">From</span>
+                <strong class="from-price">
+                  {{ hotel.roomTypes[0].pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}
+                </strong>
+                <span class="per-night">/ night</span>
+              }
+            </div>
+          </div>
+
+          @if (hotel.description) {
+            <p class="hotel-description">{{ hotel.description }}</p>
+          }
+
+          <div class="room-grid">
+            @for (room of hotel.roomTypes; track room.id) {
+              <div class="room-row">
+                <div class="room-info">
+                  <div class="room-name-line">
+                    <strong>{{ room.name }}</strong>
+                    <span class="badge badge-muted">Up to {{ room.capacity }} guests</span>
+                    <span class="badge badge-warm">{{ room.availableCount }} left</span>
+                  </div>
+                </div>
+
+                <div class="room-pricing-cta">
+                  <div class="room-price-block">
+                    <span class="nightly">
+                      {{ room.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }} / night
+                    </span>
+                    @if (room.totalPrice !== null) {
+                      <strong class="stay-total">
+                        {{ room.totalPrice | currency: 'USD' : 'symbol' : '1.0-2' }} total
+                      </strong>
+                    }
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    (click)="openBookingModal(hotel, room)"
+                  >
+                    Reserve room
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+        </article>
+      }
+    </div>
+
+    @if (totalPages() > 1) {
+      <nav class="pagination" aria-label="Search results pagination">
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          [disabled]="page() <= 1 || loading()"
+          (click)="goToPage(page() - 1)"
+        >
+          ← Previous
+        </button>
+
+        <span class="page-indicator">
+          Page <strong>{{ page() }}</strong> of <strong>{{ totalPages() }}</strong>
+        </span>
+
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          [disabled]="page() >= totalPages() || loading()"
+          (click)="goToPage(page() + 1)"
+        >
+          Next →
+        </button>
+      </nav>
+    }
+  }
+</section>
+
+@if (selectedRoom(); as selection) {
+  <div class="modal-backdrop" (click)="closeBookingModal()">
+    <div
+      class="modal-panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="booking-modal-title"
+      (click)="$event.stopPropagation()"
+    >
+      @if (confirmedBooking(); as booking) {
+        <div class="confirmed-panel">
+          <span class="badge badge-teal">Booking Confirmed</span>
+          <h2 id="booking-modal-title">Your stay at {{ booking.hotelName }} is reserved</h2>
+          <p class="confirmed-id">
+            Confirmation ID: <code>{{ booking.id }}</code>
+          </p>
+
+          <dl class="receipt-grid">
+            <div>
+              <dt>Room Type</dt>
+              <dd>{{ booking.roomTypeName }}</dd>
+            </div>
+            <div>
+              <dt>Dates</dt>
+              <dd>{{ booking.checkIn }} → {{ booking.checkOut }} ({{ booking.nights }} nights)</dd>
+            </div>
+            <div>
+              <dt>Guest</dt>
+              <dd>{{ booking.guestName }} ({{ booking.guestEmail }})</dd>
+            </div>
+            <div>
+              <dt>Total Paid</dt>
+              <dd>
+                <strong>{{ booking.totalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+              </dd>
+            </div>
+          </dl>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" (click)="closeBookingModal()">
+              Continue Browsing
+            </button>
+            <a class="btn btn-primary" [routerLink]="['/bookings', booking.id]">
+              View or Cancel Booking →
+            </a>
+          </div>
+        </div>
+      } @else {
+        <div class="modal-header">
+          <div>
+            <span class="eyebrow">{{ selection.hotel.city }}</span>
+            <h2 id="booking-modal-title">Reserve {{ selection.roomType.name }}</h2>
+            <p class="modal-subtitle">
+              {{ selection.hotel.name }} · Up to {{ selection.roomType.capacity }} guests ·
+              {{ selection.roomType.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}/night
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            aria-label="Close modal"
+            (click)="closeBookingModal()"
+          >
+            ✕
+          </button>
+        </div>
+
+        <app-error-banner [error]="bookingError()" />
+
+        <form class="booking-form" [formGroup]="bookingForm" (ngSubmit)="submitBooking()">
+          <label class="field">
+            <span class="field-label">Guest full name</span>
+            <input
+              class="input"
+              [class.input-invalid]="getModalFieldError('guestName')"
+              type="text"
+              formControlName="guestName"
+              placeholder="Karim Naser"
+            />
+            @if (getModalFieldError('guestName'); as err) {
+              <span class="field-error">{{ err }}</span>
+            }
+          </label>
+
+          <label class="field">
+            <span class="field-label">Guest email</span>
+            <input
+              class="input"
+              [class.input-invalid]="getModalFieldError('guestEmail')"
+              type="email"
+              formControlName="guestEmail"
+              placeholder="karim@example.com"
+            />
+            @if (getModalFieldError('guestEmail'); as err) {
+              <span class="field-error">{{ err }}</span>
+            }
+          </label>
+
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label">Check-in</span>
+              <input
+                class="input"
+                [class.input-invalid]="getModalFieldError('checkIn')"
+                type="date"
+                formControlName="checkIn"
+                [min]="todayIso"
+              />
+              @if (getModalFieldError('checkIn'); as err) {
+                <span class="field-error">{{ err }}</span>
+              }
+            </label>
+
+            <label class="field">
+              <span class="field-label">Check-out</span>
+              <input
+                class="input"
+                [class.input-invalid]="getModalFieldError('checkOut')"
+                type="date"
+                formControlName="checkOut"
+                [min]="todayIso"
+              />
+              @if (getModalFieldError('checkOut'); as err) {
+                <span class="field-error">{{ err }}</span>
+              }
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Guests (max {{ selection.roomType.capacity }})</span>
+            <input
+              class="input"
+              [class.input-invalid]="getModalFieldError('guests')"
+              type="number"
+              formControlName="guests"
+              min="1"
+              [max]="selection.roomType.capacity"
+            />
+            @if (getModalFieldError('guests'); as err) {
+              <span class="field-error">{{ err }}</span>
+            }
+          </label>
+
+          <div class="quote-box">
+            @if (modalNights() > 0) {
+              <span>
+                {{ modalNights() }} night(s) ×
+                {{ selection.roomType.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}
+              </span>
+              <strong>{{ estimatedTotalPrice() | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+            } @else {
+              <span class="field-error">Check-out must be after check-in to calculate total.</span>
+            }
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline" (click)="closeBookingModal()">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              [disabled]="bookingSubmitting() || modalNights() <= 0"
+            >
+              {{ bookingSubmitting() ? 'Reserving...' : 'Confirm Reservation' }}
+            </button>
+          </div>
+        </form>
+      }
+    </div>
+  </div>
+}

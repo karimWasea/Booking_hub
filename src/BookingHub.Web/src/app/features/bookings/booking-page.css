@@ -1,0 +1,171 @@
+.page-stack {
+  padding-top: 2rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.page-head h1 {
+  margin: 0.25rem 0 0.35rem;
+  font-size: 2rem;
+}
+
+.page-head p {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.lookup-form {
+  display: flex;
+  align-items: end;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.lookup-input-wrap {
+  flex: 1 1 320px;
+}
+
+.recent-strip {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.recent-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.recent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 0.42rem 0.85rem;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recent-pill:hover {
+  border-color: var(--ink);
+}
+
+.recent-pill-active {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.booking-pass {
+  padding: 1.5rem;
+  display: grid;
+  gap: 1.35rem;
+}
+
+.pass-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.pass-header h2 {
+  margin: 0.45rem 0 0.2rem;
+  font-size: 1.65rem;
+}
+
+.pass-room {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+
+.pass-total {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.pass-total strong {
+  font-size: 1.75rem;
+  color: var(--teal);
+  line-height: 1.15;
+}
+
+.nights-note {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+.pass-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1rem;
+  margin: 0;
+}
+
+.pass-grid dt {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pass-grid dd {
+  margin: 0.22rem 0 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pass-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--border);
+}
+
+.id-copy {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.cancel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.confirm-prompt,
+.cancelled-note {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 560px) {
+  .pass-total {
+    align-items: flex-start;
+    text-align: left;
+  }
+}

@@ -480,3 +480,13 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Node / Angular (BookingHub.Web)
+node_modules/
+.angular/
+dist/
+out-tsc/
+coverage/
+npm-debug.log*
+yarn-error.log*
+.tmp-cli/
