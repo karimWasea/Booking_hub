@@ -207,4 +207,69 @@ describe('SearchPage', () => {
     expect(createReq.cancelled).toBe(true);
     expect(component.selectedRoom()).toBeNull();
   });
+
+  it('computes weekend-aware modal quote and shows weekend surcharge note for Fri/Sat stays', async () => {
+    const fixture = TestBed.createComponent(SearchPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    httpMock.expectOne((r) => r.url === '/api/hotels/search').flush({
+      items: [
+        {
+          id: 'hotel-1',
+          name: 'Nile Horizon Hotel',
+          city: 'Cairo',
+          address: '10 Corniche St',
+          stars: 5,
+          description: null,
+          roomTypes: [
+            {
+              id: 'rt-double',
+              name: 'Double',
+              capacity: 2,
+              pricePerNight: 150,
+              availableCount: 3,
+              totalPrice: 510,
+              currency: 'USD',
+            },
+          ],
+        },
+      ],
+      page: 1,
+      pageSize: 5,
+      totalCount: 1,
+      totalPages: 1,
+    });
+
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('optimistic concurrency');
+    expect(element.textContent).toContain('xmin');
+
+    const hotel = component.items()[0];
+    component.openBookingModal(hotel, hotel.roomTypes[0]);
+
+    // Thu 2027-01-07 ($150) + Fri 2027-01-08 ($180) + Sat 2027-01-09 ($180) = $510
+    component.bookingForm.patchValue({
+      checkIn: '2027-01-07',
+      checkOut: '2027-01-10',
+    });
+    fixture.detectChanges();
+
+    expect(component.modalWeekendNights()).toBe(2);
+    expect(component.estimatedTotalPrice()).toBe(510);
+    expect(element.textContent).toContain('Includes +20% Fri/Sat weekend rate');
+    expect(element.textContent).toContain('$510.00');
+
+    // Sun 2027-01-10 to Wed 2027-01-13 -> 0 weekend nights -> $450
+    component.bookingForm.patchValue({
+      checkIn: '2027-01-10',
+      checkOut: '2027-01-13',
+    });
+    fixture.detectChanges();
+
+    expect(component.modalWeekendNights()).toBe(0);
+    expect(component.estimatedTotalPrice()).toBe(450);
+    expect(element.textContent).not.toContain('Includes +20% Fri/Sat weekend rate');
+  });
 });

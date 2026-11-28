@@ -25,17 +25,16 @@ namespace BookingHub.Infrastructure.Data.Migrations
             modelBuilder.Entity("BookingHub.Domain.Entities.Booking", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("CancelledAtUtc")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateOnly>("CheckIn")
-                        .HasColumnType("date");
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
-                    b.Property<DateOnly>("CheckOut")
-                        .HasColumnType("date");
+                    b.Property<DateTimeOffset?>("ConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -61,13 +60,9 @@ namespace BookingHub.Infrastructure.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
-                    b.Property<decimal>("TotalPrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)");
-
                     b.HasKey("Id");
 
-                    b.HasIndex("RoomTypeId", "CheckIn", "CheckOut");
+                    b.HasIndex("RoomTypeId");
 
                     b.ToTable("bookings", null, t =>
                         {
@@ -82,18 +77,7 @@ namespace BookingHub.Infrastructure.Data.Migrations
             modelBuilder.Entity("BookingHub.Domain.Entities.Hotel", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
-
-                    b.Property<string>("Address")
-                        .IsRequired()
-                        .HasMaxLength(300)
-                        .HasColumnType("character varying(300)");
-
-                    b.Property<string>("City")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("Description")
                         .HasMaxLength(2000)
@@ -115,10 +99,47 @@ namespace BookingHub.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BookingHub.Domain.Entities.RoomInventory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<int>("ReservedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RoomTypeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("TotalCount")
+                        .HasColumnType("integer");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoomTypeId", "Date")
+                        .IsUnique();
+
+                    b.ToTable("room_inventories", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_room_inventories_bounds", "\"ReservedCount\" <= \"TotalCount\"");
+
+                            t.HasCheckConstraint("CK_room_inventories_reserved", "\"ReservedCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_room_inventories_total", "\"TotalCount\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("BookingHub.Domain.Entities.RoomType", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
                     b.Property<int>("Capacity")
@@ -134,10 +155,6 @@ namespace BookingHub.Infrastructure.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
-
-                    b.Property<decimal>("PricePerNight")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("numeric(18,2)");
 
                     b.HasKey("Id");
 
@@ -157,12 +174,162 @@ namespace BookingHub.Infrastructure.Data.Migrations
             modelBuilder.Entity("BookingHub.Domain.Entities.Booking", b =>
                 {
                     b.HasOne("BookingHub.Domain.Entities.RoomType", "RoomType")
-                        .WithMany("Bookings")
+                        .WithMany()
                         .HasForeignKey("RoomTypeId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.OwnsOne("BookingHub.Domain.ValueObjects.Money", "CancellationFee", b1 =>
+                        {
+                            b1.Property<Guid>("BookingId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("numeric(18,2)")
+                                .HasColumnName("CancellationFee");
+
+                            b1.Property<string>("Currency")
+                                .IsRequired()
+                                .HasMaxLength(3)
+                                .HasColumnType("character varying(3)")
+                                .HasColumnName("CancellationFeeCurrency");
+
+                            b1.HasKey("BookingId");
+
+                            b1.ToTable("bookings");
+
+                            b1.WithOwner()
+                                .HasForeignKey("BookingId");
+                        });
+
+                    b.OwnsOne("BookingHub.Domain.ValueObjects.Money", "PricePerNight", b1 =>
+                        {
+                            b1.Property<Guid>("BookingId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("numeric(18,2)")
+                                .HasColumnName("PricePerNightAmount");
+
+                            b1.Property<string>("Currency")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasMaxLength(3)
+                                .HasColumnType("character varying(3)")
+                                .HasDefaultValue("USD")
+                                .HasColumnName("PricePerNightCurrency");
+
+                            b1.HasKey("BookingId");
+
+                            b1.ToTable("bookings");
+
+                            b1.WithOwner()
+                                .HasForeignKey("BookingId");
+                        });
+
+                    b.OwnsOne("BookingHub.Domain.ValueObjects.DateRange", "Stay", b1 =>
+                        {
+                            b1.Property<Guid>("BookingId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<DateOnly>("CheckIn")
+                                .HasColumnType("date")
+                                .HasColumnName("CheckIn");
+
+                            b1.Property<DateOnly>("CheckOut")
+                                .HasColumnType("date")
+                                .HasColumnName("CheckOut");
+
+                            b1.HasKey("BookingId");
+
+                            b1.HasIndex("CheckIn", "CheckOut");
+
+                            b1.ToTable("bookings");
+
+                            b1.WithOwner()
+                                .HasForeignKey("BookingId");
+                        });
+
+                    b.OwnsOne("BookingHub.Domain.ValueObjects.Money", "TotalPrice", b1 =>
+                        {
+                            b1.Property<Guid>("BookingId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("numeric(18,2)")
+                                .HasColumnName("TotalPrice");
+
+                            b1.Property<string>("Currency")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasMaxLength(3)
+                                .HasColumnType("character varying(3)")
+                                .HasDefaultValue("USD")
+                                .HasColumnName("Currency");
+
+                            b1.HasKey("BookingId");
+
+                            b1.ToTable("bookings");
+
+                            b1.WithOwner()
+                                .HasForeignKey("BookingId");
+                        });
+
+                    b.Navigation("CancellationFee");
+
+                    b.Navigation("PricePerNight")
+                        .IsRequired();
+
                     b.Navigation("RoomType");
+
+                    b.Navigation("Stay")
+                        .IsRequired();
+
+                    b.Navigation("TotalPrice")
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BookingHub.Domain.Entities.Hotel", b =>
+                {
+                    b.OwnsOne("BookingHub.Domain.ValueObjects.Address", "Address", b1 =>
+                        {
+                            b1.Property<Guid>("HotelId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("City")
+                                .IsRequired()
+                                .HasMaxLength(100)
+                                .HasColumnType("character varying(100)")
+                                .HasColumnName("City");
+
+                            b1.Property<string>("Street")
+                                .IsRequired()
+                                .HasMaxLength(300)
+                                .HasColumnType("character varying(300)")
+                                .HasColumnName("Address");
+
+                            b1.HasKey("HotelId");
+
+                            b1.ToTable("hotels");
+
+                            b1.WithOwner()
+                                .HasForeignKey("HotelId");
+                        });
+
+                    b.Navigation("Address")
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BookingHub.Domain.Entities.RoomInventory", b =>
+                {
+                    b.HasOne("BookingHub.Domain.Entities.RoomType", null)
+                        .WithMany()
+                        .HasForeignKey("RoomTypeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BookingHub.Domain.Entities.RoomType", b =>
@@ -173,17 +340,41 @@ namespace BookingHub.Infrastructure.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.OwnsOne("BookingHub.Domain.ValueObjects.Money", "PricePerNight", b1 =>
+                        {
+                            b1.Property<Guid>("RoomTypeId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("numeric(18,2)")
+                                .HasColumnName("PricePerNight");
+
+                            b1.Property<string>("Currency")
+                                .IsRequired()
+                                .ValueGeneratedOnAdd()
+                                .HasMaxLength(3)
+                                .HasColumnType("character varying(3)")
+                                .HasDefaultValue("USD")
+                                .HasColumnName("Currency");
+
+                            b1.HasKey("RoomTypeId");
+
+                            b1.ToTable("room_types");
+
+                            b1.WithOwner()
+                                .HasForeignKey("RoomTypeId");
+                        });
+
                     b.Navigation("Hotel");
+
+                    b.Navigation("PricePerNight")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BookingHub.Domain.Entities.Hotel", b =>
                 {
                     b.Navigation("RoomTypes");
-                });
-
-            modelBuilder.Entity("BookingHub.Domain.Entities.RoomType", b =>
-                {
-                    b.Navigation("Bookings");
                 });
 #pragma warning restore 612, 618
         }

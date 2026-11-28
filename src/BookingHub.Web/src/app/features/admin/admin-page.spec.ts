@@ -135,4 +135,110 @@ describe('AdminPage', () => {
     expect(component.selectedHotelId()).toBe('hotel-2');
     expect(component.roomTypes().map((rt) => rt.name)).toEqual(['Sea Suite']);
   });
+
+  it('updates room type nightly price inline via PATCH /room-types/{id}/price', async () => {
+    const fixture = TestBed.createComponent(AdminPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/hotels').flush([
+      {
+        id: 'hotel-1',
+        name: 'Red Sea Mirage',
+        city: 'Sharm El Sheikh',
+        address: '8 Naama Bay',
+        stars: 5,
+        description: 'Coral reef bay.',
+      },
+    ]);
+
+    httpMock.expectOne('/api/hotels/hotel-1/room-types').flush([
+      {
+        id: 'rt-1',
+        hotelId: 'hotel-1',
+        name: 'Double',
+        capacity: 2,
+        pricePerNight: 180,
+        count: 6,
+        currency: 'USD',
+      },
+      {
+        id: 'rt-2',
+        hotelId: 'hotel-1',
+        name: 'Suite',
+        capacity: 4,
+        pricePerNight: 250,
+        count: 2,
+        currency: 'USD',
+      },
+    ]);
+
+    await fixture.whenStable();
+    const roomType = component.roomTypes()[0];
+    component.startEditRoomTypePrice(roomType);
+    expect(component.editingPriceRoomTypeId()).toBe('rt-1');
+    expect(component.editPriceControl.value).toBe(180);
+
+    component.editPriceControl.setValue(310);
+    component.saveRoomTypePrice(roomType);
+
+    const patchReq = httpMock.expectOne('/api/hotels/hotel-1/room-types/rt-1/price');
+    expect(patchReq.request.method).toBe('PATCH');
+    expect(patchReq.request.body).toEqual({ pricePerNight: 310 });
+
+    patchReq.flush({
+      id: 'rt-1',
+      hotelId: 'hotel-1',
+      name: 'Double',
+      capacity: 2,
+      pricePerNight: 310,
+      count: 6,
+      currency: 'USD',
+    });
+
+    expect(component.editingPriceRoomTypeId()).toBeNull();
+    expect(component.roomTypes().map((rt) => rt.name)).toEqual(['Suite', 'Double']);
+    expect(component.roomTypes().find((rt) => rt.id === 'rt-1')?.pricePerNight).toBe(310);
+    expect(component.roomTypeSuccess()).toContain('$310.00');
+  });
+
+  it('rejects invalid inline price edits without calling the API', async () => {
+    const fixture = TestBed.createComponent(AdminPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/hotels').flush([
+      {
+        id: 'hotel-1',
+        name: 'Red Sea Mirage',
+        city: 'Sharm El Sheikh',
+        address: '8 Naama Bay',
+        stars: 5,
+        description: null,
+      },
+    ]);
+    httpMock.expectOne('/api/hotels/hotel-1/room-types').flush([
+      {
+        id: 'rt-1',
+        hotelId: 'hotel-1',
+        name: 'Double',
+        capacity: 2,
+        pricePerNight: 180,
+        count: 6,
+        currency: 'USD',
+      },
+    ]);
+
+    await fixture.whenStable();
+    const roomType = component.roomTypes()[0];
+    component.startEditRoomTypePrice(roomType);
+    component.editPriceControl.setValue(0);
+    component.saveRoomTypePrice(roomType);
+
+    httpMock.expectNone('/api/hotels/hotel-1/room-types/rt-1/price');
+    expect(component.editPriceControl.invalid).toBe(true);
+
+    component.cancelEditRoomTypePrice();
+    expect(component.editingPriceRoomTypeId()).toBeNull();
+  });
 });

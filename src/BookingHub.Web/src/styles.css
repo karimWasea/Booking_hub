@@ -247,6 +247,11 @@ code {
   color: var(--danger-ink);
 }
 
+.badge-completed {
+  background: #e6ecf2;
+  color: #1d3b58;
+}
+
 .chip {
   border: 1px solid var(--border-strong);
   background: var(--surface);

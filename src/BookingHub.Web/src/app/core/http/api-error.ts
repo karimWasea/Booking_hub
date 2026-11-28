@@ -119,6 +119,8 @@ function defaultDetailForStatus(status: number, fallbackMessage: string): string
   switch (status) {
     case 404:
       return 'The requested resource could not be found.';
+    case 409:
+      return 'A concurrency or state conflict occurred. Please refresh and try again.';
     case 500:
       return 'An internal server error occurred. Please try again shortly.';
     default:

@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
+  ChangeRoomTypePriceRequest,
   CreateHotelRequest,
   CreateRoomTypeRequest,
   HotelResponse,
@@ -73,6 +74,18 @@ export class HotelsApiService {
   createRoomType(hotelId: string, request: CreateRoomTypeRequest): Observable<RoomTypeResponse> {
     return this.http.post<RoomTypeResponse>(
       `${this.baseUrl}/${encodeURIComponent(hotelId)}/room-types`,
+      request,
+    );
+  }
+
+  changeRoomTypePrice(
+    hotelId: string,
+    roomTypeId: string,
+    pricePerNight: number,
+  ): Observable<RoomTypeResponse> {
+    const request: ChangeRoomTypePriceRequest = { pricePerNight };
+    return this.http.patch<RoomTypeResponse>(
+      `${this.baseUrl}/${encodeURIComponent(hotelId)}/room-types/${encodeURIComponent(roomTypeId)}/price`,
       request,
     );
   }

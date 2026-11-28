@@ -20,7 +20,7 @@ public sealed class RoomAvailabilityTests
     [Fact]
     public void GetMaxOccupiedRooms_CountsSingleOverlappingBooking()
     {
-        DateRange[] bookings = [new(new DateOnly(2027, 1, 9), new DateOnly(2027, 1, 12))];
+        DateRange[] bookings = [DateRange.Of(new DateOnly(2027, 1, 9), new DateOnly(2027, 1, 12))];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
 
@@ -32,11 +32,11 @@ public sealed class RoomAvailabilityTests
     {
         DateRange[] bookings =
         [
-            new(new DateOnly(2027, 1, 9), new DateOnly(2027, 1, 12)),
-            new(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 11))
+            DateRange.Of(new DateOnly(2027, 1, 9), new DateOnly(2027, 1, 12)),
+            DateRange.Of(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 11))
         ];
 
-        int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
+        int occupied = RoomAvailability.GetMaxOccupiedRooms(DateRange.Of(CheckIn, CheckOut), bookings);
 
         occupied.ShouldBe(2);
     }
@@ -46,8 +46,8 @@ public sealed class RoomAvailabilityTests
     {
         DateRange[] bookings =
         [
-            new(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 11)),
-            new(new DateOnly(2027, 1, 11), new DateOnly(2027, 1, 12))
+            DateRange.Of(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 11)),
+            DateRange.Of(new DateOnly(2027, 1, 11), new DateOnly(2027, 1, 12))
         ];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
@@ -60,9 +60,9 @@ public sealed class RoomAvailabilityTests
     {
         DateRange[] bookings =
         [
-            new(new DateOnly(2027, 1, 8), new DateOnly(2027, 1, 11)),
-            new(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 13)),
-            new(new DateOnly(2027, 1, 12), new DateOnly(2027, 1, 15))
+            DateRange.Of(new DateOnly(2027, 1, 8), new DateOnly(2027, 1, 11)),
+            DateRange.Of(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 13)),
+            DateRange.Of(new DateOnly(2027, 1, 12), new DateOnly(2027, 1, 15))
         ];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
@@ -75,8 +75,8 @@ public sealed class RoomAvailabilityTests
     {
         DateRange[] bookings =
         [
-            new(new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 5)),
-            new(new DateOnly(2027, 1, 20), new DateOnly(2027, 1, 22))
+            DateRange.Of(new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 5)),
+            DateRange.Of(new DateOnly(2027, 1, 20), new DateOnly(2027, 1, 22))
         ];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
@@ -87,7 +87,7 @@ public sealed class RoomAvailabilityTests
     [Fact]
     public void GetMaxOccupiedRooms_CountsBookingStartingMidStay()
     {
-        DateRange[] bookings = [new(new DateOnly(2027, 1, 12), new DateOnly(2027, 1, 20))];
+        DateRange[] bookings = [DateRange.Of(new DateOnly(2027, 1, 12), new DateOnly(2027, 1, 20))];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
 
@@ -97,7 +97,7 @@ public sealed class RoomAvailabilityTests
     [Fact]
     public void GetMaxOccupiedRooms_CountsBookingEndingMidStay()
     {
-        DateRange[] bookings = [new(new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 11))];
+        DateRange[] bookings = [DateRange.Of(new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 11))];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
 
@@ -109,8 +109,8 @@ public sealed class RoomAvailabilityTests
     {
         DateRange[] bookings =
         [
-            new(new DateOnly(2027, 1, 11), new DateOnly(2027, 1, 12)),
-            new(new DateOnly(2027, 1, 12), new DateOnly(2027, 1, 13))
+            DateRange.Of(new DateOnly(2027, 1, 11), new DateOnly(2027, 1, 12)),
+            DateRange.Of(new DateOnly(2027, 1, 12), new DateOnly(2027, 1, 13))
         ];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(
@@ -124,7 +124,7 @@ public sealed class RoomAvailabilityTests
     [Fact]
     public void GetMaxOccupiedRooms_CountsCheckoutDayAsFree()
     {
-        DateRange[] bookings = [new(new DateOnly(2027, 1, 8), new DateOnly(2027, 1, 10))];
+        DateRange[] bookings = [DateRange.Of(new DateOnly(2027, 1, 8), new DateOnly(2027, 1, 10))];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
 
@@ -134,7 +134,7 @@ public sealed class RoomAvailabilityTests
     [Fact]
     public void GetMaxOccupiedRooms_CountsCheckInDayAsOccupied()
     {
-        DateRange[] bookings = [new(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 12))];
+        DateRange[] bookings = [DateRange.Of(new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 12))];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
 
@@ -144,7 +144,7 @@ public sealed class RoomAvailabilityTests
     [Fact]
     public void GetMaxOccupiedRooms_CountsBookingsThatFullyContainTheStay()
     {
-        DateRange[] bookings = [new(new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 31))];
+        DateRange[] bookings = [DateRange.Of(new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 31))];
 
         int occupied = RoomAvailability.GetMaxOccupiedRooms(CheckIn, CheckOut, bookings);
 

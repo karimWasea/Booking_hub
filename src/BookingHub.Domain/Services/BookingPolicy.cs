@@ -1,4 +1,6 @@
 using BookingHub.Domain.Entities;
+using BookingHub.Domain.Policies;
+using BookingHub.Domain.ValueObjects;
 
 namespace BookingHub.Domain.Services;
 
@@ -6,6 +8,7 @@ public enum CancellationFailure
 {
     None,
     AlreadyCancelled,
+    AlreadyCompleted,
     CancellationWindowClosed
 }
 
@@ -14,22 +17,12 @@ public enum CancellationFailure
 /// </summary>
 public static class BookingPolicy
 {
-    public static int CalculateNights(DateOnly checkIn, DateOnly checkOut)
-    {
-        int nights = checkOut.DayNumber - checkIn.DayNumber;
-        if (nights <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(checkOut),
-                "Check-out must be after check-in.");
-        }
-
-        return nights;
-    }
+    public static int CalculateNights(DateOnly checkIn, DateOnly checkOut) =>
+        DateRange.Of(checkIn, checkOut).Nights;
 
     public static decimal CalculateTotalPrice(DateOnly checkIn, DateOnly checkOut, decimal pricePerNight)
     {
-        if (pricePerNight <= 0)
+        if (pricePerNight <= 0m)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(pricePerNight),
@@ -41,10 +34,7 @@ public static class BookingPolicy
 
     public static bool IsWithinMaxNights(DateOnly checkIn, DateOnly checkOut, int maxNights)
     {
-        if (maxNights <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxNights));
-        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxNights);
 
         return CalculateNights(checkIn, checkOut) <= maxNights;
     }
@@ -55,16 +45,9 @@ public static class BookingPolicy
     /// With 0 the whole check-in day is still cancellable (V1 rule); with 24 the
     /// window closes at 00:00 UTC on the check-in day.
     /// </summary>
-    public static DateTimeOffset GetCancellationDeadline(DateOnly checkIn, int cancellationHours)
-    {
-        if (cancellationHours < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(cancellationHours));
-        }
-
-        DateTimeOffset checkInDayStart = new(checkIn.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        return checkInDayStart.AddDays(1).AddHours(-cancellationHours);
-    }
+    public static DateTimeOffset GetCancellationDeadline(DateOnly checkIn, int cancellationHours) =>
+        new StandardCancellationPolicy(cancellationCutoffHours: cancellationHours)
+            .GetCancellationDeadline(checkIn);
 
     public static CancellationFailure GetCancellationFailure(
         BookingStatus status,
@@ -77,6 +60,11 @@ public static class BookingPolicy
         if (status == BookingStatus.Cancelled)
         {
             return CancellationFailure.AlreadyCancelled;
+        }
+
+        if (status == BookingStatus.Completed)
+        {
+            return CancellationFailure.AlreadyCompleted;
         }
 
         return now >= deadline

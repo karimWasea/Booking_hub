@@ -1,13 +1,18 @@
 using BookingHub.Application.Abstractions.Persistence;
-using BookingHub.Application.Common;
 using BookingHub.Application.Dtos;
 using BookingHub.Domain.Entities;
-using BookingHub.Domain.Services;
+using BookingHub.Domain.Identifiers;
+using BookingHub.Domain.Policies;
+using BookingHub.Domain.Primitives;
 using BookingHub.Domain.ValueObjects;
 
 namespace BookingHub.Application.Services;
 
-public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork) : IHotelService
+public sealed class HotelService(
+    IHotelRepository hotels,
+    IUnitOfWork unitOfWork,
+    IPricingPolicy pricingPolicy,
+    TimeProvider timeProvider) : IHotelService
 {
     public async Task<IReadOnlyList<HotelResponse>> GetAllAsync(CancellationToken cancellationToken)
     {
@@ -23,6 +28,19 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         int page = request.Page ?? 1;
         int pageSize = request.PageSize ?? 10;
 
+        bool hasDateRange = request.CheckIn.HasValue && request.CheckOut.HasValue;
+        DateRange? stay = null;
+        if (hasDateRange)
+        {
+            Result<DateRange> stayResult = DateRange.Create(request.CheckIn!.Value, request.CheckOut!.Value);
+            if (stayResult.IsFailure)
+            {
+                return new PagedResponse<HotelSearchItemResponse>([], page, pageSize, 0, 0);
+            }
+
+            stay = stayResult.Value!;
+        }
+
         var criteria = new HotelSearchCriteria(
             request.City,
             request.CheckIn,
@@ -33,52 +51,49 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
 
         HotelSearchData data = await hotels.SearchAsync(criteria, cancellationToken);
 
-        bool hasDateRange = request.CheckIn.HasValue && request.CheckOut.HasValue;
-
         List<HotelSearchItemResponse> items = data.Hotels
             .Select(hotel =>
             {
                 List<AvailableRoomTypeResponse> roomTypes = hotel.RoomTypes
                     .Where(roomType => roomType.Capacity >= guests && roomType.Count > 0)
-                    .OrderBy(roomType => roomType.PricePerNight)
+                    .OrderBy(roomType => roomType.PricePerNight.Amount)
                     .ThenBy(roomType => roomType.Name)
                     .Select(roomType =>
                     {
                         int availableCount = roomType.Count;
-                        if (hasDateRange)
+                        if (stay is not null)
                         {
-                            IReadOnlyList<DateRange> active =
-                                data.OverlappingBookings.GetValueOrDefault(roomType.Id) ?? [];
-                            int maxOccupied = RoomAvailability.GetMaxOccupiedRooms(
-                                request.CheckIn!.Value,
-                                request.CheckOut!.Value,
-                                active);
-                            availableCount = roomType.Count - maxOccupied;
+                            IReadOnlyList<RoomInventory> roomInventories =
+                                data.Inventories.GetValueOrDefault(roomType.Id) ?? [];
+                            Dictionary<DateOnly, RoomInventory> invByDate =
+                                roomInventories.ToDictionary(inv => inv.Date);
+                            availableCount = stay.EnumerateNights()
+                                .Min(date => invByDate.TryGetValue(date, out RoomInventory? inv)
+                                    ? inv.AvailableCount
+                                    : roomType.Count);
                         }
 
-                        decimal? totalPrice = hasDateRange
-                            ? BookingPolicy.CalculateTotalPrice(
-                                request.CheckIn!.Value,
-                                request.CheckOut!.Value,
-                                roomType.PricePerNight)
+                        decimal? totalPrice = stay is not null
+                            ? pricingPolicy.CalculateTotalPrice(roomType.PricePerNight, stay).Amount
                             : null;
 
                         return new AvailableRoomTypeResponse(
-                            roomType.Id,
+                            roomType.Id.Value,
                             roomType.Name,
                             roomType.Capacity,
-                            roomType.PricePerNight,
+                            roomType.PricePerNight.Amount,
                             availableCount,
-                            totalPrice);
+                            totalPrice,
+                            roomType.PricePerNight.Currency);
                     })
                     .Where(roomType => roomType.AvailableCount > 0)
                     .ToList();
 
                 return new HotelSearchItemResponse(
-                    hotel.Id,
+                    hotel.Id.Value,
                     hotel.Name,
-                    hotel.City,
-                    hotel.Address,
+                    hotel.Address.City,
+                    hotel.Address.Street,
                     hotel.Stars,
                     hotel.Description,
                     roomTypes);
@@ -100,10 +115,11 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
 
     public async Task<Result<HotelResponse>> GetByIdAsync(Guid id, CancellationToken cancellationToken)
     {
-        Hotel? hotel = await hotels.GetByIdNoTrackingAsync(id, cancellationToken);
+        Hotel? hotel = await hotels.GetByIdNoTrackingAsync(HotelId.From(id), cancellationToken);
         if (hotel is null)
         {
-            return Result<HotelResponse>.Failure(ServiceError.NotFound(
+            return Result<HotelResponse>.Failure(Error.NotFound(
+                "Hotel.NotFound",
                 "Hotel not found",
                 $"Hotel '{id}' was not found."));
         }
@@ -111,14 +127,32 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         return Result<HotelResponse>.Success(hotel.ToResponse());
     }
 
-    public async Task<HotelResponse> CreateAsync(
+    public async Task<Result<HotelResponse>> CreateAsync(
         CreateHotelRequest request,
         CancellationToken cancellationToken)
     {
-        Hotel hotel = request.ToEntity();
+        Result<Address> addressResult = Address.Create(request.City, request.Address);
+        if (addressResult.IsFailure)
+        {
+            return Result<HotelResponse>.Failure(addressResult.Error!);
+        }
+
+        Result<Hotel> hotelResult = Hotel.Create(
+            request.Name,
+            addressResult.Value!,
+            request.Stars,
+            request.Description,
+            nowUtc: timeProvider.GetUtcNow());
+
+        if (hotelResult.IsFailure)
+        {
+            return Result<HotelResponse>.Failure(hotelResult.Error!);
+        }
+
+        Hotel hotel = hotelResult.Value!;
         await hotels.AddAsync(hotel, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return hotel.ToResponse();
+        return Result<HotelResponse>.Success(hotel.ToResponse());
     }
 
     public async Task<Result<HotelResponse>> UpdateAsync(
@@ -126,34 +160,54 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         UpdateHotelRequest request,
         CancellationToken cancellationToken)
     {
-        Hotel? hotel = await hotels.GetByIdAsync(id, cancellationToken);
+        Hotel? hotel = await hotels.GetByIdAsync(HotelId.From(id), cancellationToken);
         if (hotel is null)
         {
-            return Result<HotelResponse>.Failure(ServiceError.NotFound(
+            return Result<HotelResponse>.Failure(Error.NotFound(
+                "Hotel.NotFound",
                 "Hotel not found",
                 $"Hotel '{id}' was not found."));
         }
 
-        request.ApplyTo(hotel);
+        Result<Address> addressResult = Address.Create(request.City, request.Address);
+        if (addressResult.IsFailure)
+        {
+            return Result<HotelResponse>.Failure(addressResult.Error!);
+        }
+
+        Result updateResult = hotel.UpdateDetails(
+            request.Name,
+            addressResult.Value!,
+            request.Stars,
+            request.Description);
+
+        if (updateResult.IsFailure)
+        {
+            return Result<HotelResponse>.Failure(updateResult.Error!);
+        }
+
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result<HotelResponse>.Success(hotel.ToResponse());
     }
 
     public async Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
+        HotelId hotelId = HotelId.From(id);
         await using IUnitOfWorkTransaction transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        Hotel? hotel = await hotels.GetByIdForUpdateAsync(id, cancellationToken);
+        Hotel? hotel = await hotels.GetByIdForUpdateAsync(hotelId, cancellationToken);
         if (hotel is null)
         {
-            return Result.Failure(ServiceError.NotFound(
+            return Result.Failure(Error.NotFound(
+                "Hotel.NotFound",
                 "Hotel not found",
                 $"Hotel '{id}' was not found."));
         }
 
-        if (await hotels.HasBookingsAsync(id, cancellationToken))
+        if (await hotels.HasBookingsAsync(hotelId, cancellationToken))
         {
-            return Result.Failure(ServiceError.Conflict(
+            return Result.Failure(Error.Conflict(
+                "Hotel.HasBookings",
                 "Hotel has bookings",
                 "Cannot delete a hotel that has existing bookings."));
         }
@@ -168,7 +222,8 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         }
         catch (PersistenceConflictException ex) when (ex.Kind == PersistenceConflictKind.ForeignKeyViolation)
         {
-            return Result.Failure(ServiceError.Conflict(
+            return Result.Failure(Error.Conflict(
+                "Hotel.HasBookings",
                 "Hotel has bookings",
                 "Cannot delete a hotel that has existing bookings."));
         }
@@ -178,14 +233,16 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         Guid hotelId,
         CancellationToken cancellationToken)
     {
-        if (!await hotels.ExistsAsync(hotelId, cancellationToken))
+        HotelId typedHotelId = HotelId.From(hotelId);
+        if (!await hotels.ExistsAsync(typedHotelId, cancellationToken))
         {
-            return Result<IReadOnlyList<RoomTypeResponse>>.Failure(ServiceError.NotFound(
+            return Result<IReadOnlyList<RoomTypeResponse>>.Failure(Error.NotFound(
+                "Hotel.NotFound",
                 "Hotel not found",
                 $"Hotel '{hotelId}' was not found."));
         }
 
-        IReadOnlyList<RoomType> roomTypes = await hotels.GetRoomTypesAsync(hotelId, cancellationToken);
+        IReadOnlyList<RoomType> roomTypes = await hotels.GetRoomTypesAsync(typedHotelId, cancellationToken);
         return Result<IReadOnlyList<RoomTypeResponse>>.Success(
             roomTypes.Select(roomType => roomType.ToResponse()).ToList());
     }
@@ -195,26 +252,38 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         CreateRoomTypeRequest request,
         CancellationToken cancellationToken)
     {
+        HotelId typedHotelId = HotelId.From(hotelId);
         await using IUnitOfWorkTransaction transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        // Lock the parent hotel row so case-insensitive duplicate room-type checks serialize safely.
-        Hotel? hotel = await hotels.GetByIdForUpdateAsync(hotelId, cancellationToken);
+        // Lock the parent hotel row and load existing room types so aggregate invariants serialize safely.
+        Hotel? hotel = await hotels.GetByIdForUpdateAsync(typedHotelId, cancellationToken);
         if (hotel is null)
         {
-            return Result<RoomTypeResponse>.Failure(ServiceError.NotFound(
+            return Result<RoomTypeResponse>.Failure(Error.NotFound(
+                "Hotel.NotFound",
                 "Hotel not found",
                 $"Hotel '{hotelId}' was not found."));
         }
 
-        string normalizedName = request.Name.Trim();
-        if (await hotels.RoomTypeNameExistsAsync(hotelId, normalizedName, cancellationToken))
+        Result<Money> priceResult = Money.Create(request.PricePerNight);
+        if (priceResult.IsFailure)
         {
-            return Result<RoomTypeResponse>.Failure(ServiceError.Conflict(
-                "Duplicate room type",
-                $"A room type named '{normalizedName}' already exists for this hotel."));
+            return Result<RoomTypeResponse>.Failure(priceResult.Error!);
         }
 
-        RoomType roomType = request.ToEntity(hotelId);
+        Result<RoomType> roomTypeResult = hotel.AddRoomType(
+            request.Name,
+            request.Capacity,
+            priceResult.Value!,
+            request.Count,
+            nowUtc: timeProvider.GetUtcNow());
+
+        if (roomTypeResult.IsFailure)
+        {
+            return Result<RoomTypeResponse>.Failure(roomTypeResult.Error!);
+        }
+
+        RoomType roomType = roomTypeResult.Value!;
         await hotels.AddRoomTypeAsync(roomType, cancellationToken);
 
         try
@@ -225,9 +294,45 @@ public sealed class HotelService(IHotelRepository hotels, IUnitOfWork unitOfWork
         }
         catch (PersistenceConflictException ex) when (ex.Kind == PersistenceConflictKind.UniqueViolation)
         {
-            return Result<RoomTypeResponse>.Failure(ServiceError.Conflict(
+            return Result<RoomTypeResponse>.Failure(Error.Conflict(
+                "Hotel.DuplicateRoomType",
                 "Duplicate room type",
-                $"A room type named '{normalizedName}' already exists for this hotel."));
+                $"A room type named '{roomType.Name}' already exists for this hotel."));
         }
+    }
+
+    public async Task<Result<RoomTypeResponse>> ChangeRoomTypePriceAsync(
+        Guid hotelId,
+        Guid roomTypeId,
+        ChangeRoomTypePriceRequest request,
+        CancellationToken cancellationToken)
+    {
+        Hotel? hotel = await hotels.GetByIdWithRoomTypesAsync(HotelId.From(hotelId), cancellationToken);
+        if (hotel is null)
+        {
+            return Result<RoomTypeResponse>.Failure(Error.NotFound(
+                "Hotel.NotFound",
+                "Hotel not found",
+                $"Hotel '{hotelId}' was not found."));
+        }
+
+        Result<Money> priceResult = Money.Create(request.PricePerNight);
+        if (priceResult.IsFailure)
+        {
+            return Result<RoomTypeResponse>.Failure(priceResult.Error!);
+        }
+
+        Result<RoomType> changeResult = hotel.ChangeRoomTypePrice(
+            RoomTypeId.From(roomTypeId),
+            priceResult.Value!,
+            timeProvider.GetUtcNow());
+
+        if (changeResult.IsFailure)
+        {
+            return Result<RoomTypeResponse>.Failure(changeResult.Error!);
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return Result<RoomTypeResponse>.Success(changeResult.Value!.ToResponse());
     }
 }

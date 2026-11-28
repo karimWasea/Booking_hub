@@ -28,6 +28,44 @@ export function calculateNights(checkIn: string, checkOut: string): number {
   return Math.round((end - start) / MS_PER_DAY);
 }
 
+export function countWeekendNights(checkInIso: string, checkOutIso: string): number {
+  const start = parseIsoDateUtc(checkInIso);
+  const end = parseIsoDateUtc(checkOutIso);
+  if (start === null || end === null || end <= start) {
+    return 0;
+  }
+
+  let weekendNights = 0;
+  for (let ts = start; ts < end; ts += MS_PER_DAY) {
+    const dayOfWeek = new Date(ts).getUTCDay();
+    if (dayOfWeek === 5 || dayOfWeek === 6) {
+      weekendNights++;
+    }
+  }
+  return weekendNights;
+}
+
+export function calculateWeekendAwareTotal(
+  checkInIso: string,
+  checkOutIso: string,
+  pricePerNight: number,
+): number {
+  const totalNights = calculateNights(checkInIso, checkOutIso);
+  if (totalNights <= 0 || !Number.isFinite(pricePerNight) || pricePerNight <= 0) {
+    return 0;
+  }
+
+  const weekendNights = countWeekendNights(checkInIso, checkOutIso);
+  const regularNights = totalNights - weekendNights;
+  const weekendNightPrice = round2(pricePerNight * 1.2);
+
+  return round2(regularNights * pricePerNight + weekendNights * weekendNightPrice);
+}
+
+function round2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
 function parseIsoDateUtc(isoDate: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
   if (!match) {

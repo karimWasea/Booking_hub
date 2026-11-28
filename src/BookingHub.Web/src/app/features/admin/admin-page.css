@@ -166,6 +166,28 @@
   color: var(--ink-muted);
 }
 
+.inline-price-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.input-inline-price {
+  width: 118px;
+  padding: 0.38rem 0.55rem;
+  font-size: 0.88rem;
+}
+
+.room-actions-cell {
+  white-space: nowrap;
+}
+
+.inline-price-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .add-room-form {
   padding-top: 0.85rem;
   border-top: 1px solid var(--border);

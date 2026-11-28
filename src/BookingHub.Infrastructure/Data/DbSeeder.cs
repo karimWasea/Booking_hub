@@ -1,4 +1,7 @@
 using BookingHub.Domain.Entities;
+using BookingHub.Domain.Identifiers;
+using BookingHub.Domain.Primitives;
+using BookingHub.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 
 namespace BookingHub.Infrastructure.Data;
@@ -144,24 +147,38 @@ public static class DbSeeder
         string description,
         IReadOnlyList<(string Id, string Name, int Capacity, decimal PricePerNight, int Count)> roomTypes)
     {
-        Guid hotelId = Guid.Parse(id);
-        return new Hotel
+        Result<Hotel> hotelResult = Hotel.Create(
+            name,
+            Address.Of(city, address),
+            stars,
+            description,
+            HotelId.From(Guid.Parse(id)));
+
+        if (hotelResult.IsFailure)
         {
-            Id = hotelId,
-            Name = name,
-            City = city,
-            Address = address,
-            Stars = stars,
-            Description = description,
-            RoomTypes = roomTypes.Select(rt => new RoomType
+            throw new InvalidOperationException(
+                $"Failed to seed hotel '{name}': {hotelResult.Error!.Message}");
+        }
+
+        Hotel hotel = hotelResult.Value!;
+
+        foreach ((string rtId, string rtName, int capacity, decimal pricePerNight, int count) in roomTypes)
+        {
+            Result<RoomType> roomTypeResult = hotel.AddRoomType(
+                rtName,
+                capacity,
+                Money.Of(pricePerNight),
+                count,
+                RoomTypeId.From(Guid.Parse(rtId)));
+
+            if (roomTypeResult.IsFailure)
             {
-                Id = Guid.Parse(rt.Id),
-                HotelId = hotelId,
-                Name = rt.Name,
-                Capacity = rt.Capacity,
-                PricePerNight = rt.PricePerNight,
-                Count = rt.Count
-            }).ToList()
-        };
+                throw new InvalidOperationException(
+                    $"Failed to seed room type '{rtName}' for hotel '{name}': {roomTypeResult.Error!.Message}");
+            }
+        }
+
+        hotel.ClearDomainEvents();
+        return hotel;
     }
 }

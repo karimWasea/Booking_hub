@@ -5,7 +5,7 @@ import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { EMPTY, Subject, catchError, map, merge, switchMap } from 'rxjs';
 import { parseApiError } from '../../core/http/api-error';
-import { BookingResponse, ParsedApiError } from '../../core/models/bookinghub.models';
+import { BookingResponse, BookingStatus, ParsedApiError } from '../../core/models/bookinghub.models';
 import { BookingHistoryService } from '../../core/services/booking-history.service';
 import { BookingsApiService } from '../../core/services/bookings-api.service';
 import { nonBlankValidator } from '../../core/utils/form.validators';
@@ -37,10 +37,12 @@ export class BookingPage {
   readonly booking = signal<BookingResponse | null>(null);
   readonly loading = signal(false);
   readonly cancelling = signal(false);
+  readonly completing = signal(false);
   readonly confirmingCancel = signal(false);
   readonly copied = signal(false);
   readonly apiError = signal<ParsedApiError | null>(null);
   readonly cancelSuccess = signal(false);
+  readonly completeSuccess = signal(false);
 
   constructor() {
     this.destroyRef.onDestroy(() => {
@@ -61,6 +63,7 @@ export class BookingPage {
             this.apiError.set(null);
             this.confirmingCancel.set(false);
             this.cancelSuccess.set(false);
+            this.completeSuccess.set(false);
             return EMPTY;
           }
 
@@ -69,6 +72,7 @@ export class BookingPage {
           this.apiError.set(null);
           this.confirmingCancel.set(false);
           this.cancelSuccess.set(false);
+          this.completeSuccess.set(false);
 
           return this.bookingsApi.getById(id).pipe(
             catchError((err) => {
@@ -110,6 +114,19 @@ export class BookingPage {
     void this.router.navigate(['/bookings', id]);
   }
 
+  statusBadgeClass(status: BookingStatus): string {
+    switch (status) {
+      case 'Pending':
+        return 'badge-warm';
+      case 'Confirmed':
+        return 'badge-teal';
+      case 'Completed':
+        return 'badge-completed';
+      case 'Cancelled':
+        return 'badge-danger';
+    }
+  }
+
   requestCancel(): void {
     this.confirmingCancel.set(true);
     this.apiError.set(null);
@@ -121,13 +138,14 @@ export class BookingPage {
 
   confirmCancel(): void {
     const current = this.booking();
-    if (!current || this.cancelling()) {
+    if (!current || this.cancelling() || this.completing()) {
       return;
     }
 
     this.cancelling.set(true);
     this.apiError.set(null);
     this.cancelSuccess.set(false);
+    this.completeSuccess.set(false);
 
     this.bookingsApi
       .cancel(current.id)
@@ -144,6 +162,35 @@ export class BookingPage {
           this.cancelling.set(false);
           this.confirmingCancel.set(false);
           this.apiError.set(parseApiError(err, 'Unable to cancel booking'));
+        },
+      });
+  }
+
+  markCompleted(): void {
+    const current = this.booking();
+    if (!current || this.completing() || this.cancelling()) {
+      return;
+    }
+
+    this.completing.set(true);
+    this.confirmingCancel.set(false);
+    this.apiError.set(null);
+    this.cancelSuccess.set(false);
+    this.completeSuccess.set(false);
+
+    this.bookingsApi
+      .complete(current.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updated) => {
+          this.completing.set(false);
+          this.booking.set(updated);
+          this.bookingHistory.record(updated);
+          this.completeSuccess.set(true);
+        },
+        error: (err) => {
+          this.completing.set(false);
+          this.apiError.set(parseApiError(err, 'Unable to complete booking'));
         },
       });
   }

@@ -228,6 +228,7 @@
                     <th>Capacity</th>
                     <th>Price / Night</th>
                     <th>Total Rooms</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -235,8 +236,65 @@
                     <tr>
                       <td><strong>{{ rt.name }}</strong></td>
                       <td>{{ rt.capacity }} guest(s)</td>
-                      <td>{{ rt.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}</td>
+                      <td>
+                        @if (editingPriceRoomTypeId() === rt.id) {
+                          <div class="inline-price-editor">
+                            <input
+                              class="input input-inline-price"
+                              [class.input-invalid]="
+                                editPriceControl.touched && editPriceControl.invalid
+                              "
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              [formControl]="editPriceControl"
+                              [attr.aria-label]="'Price per night for ' + rt.name"
+                              (keydown.enter)="saveRoomTypePrice(rt)"
+                              (keydown.escape)="cancelEditRoomTypePrice()"
+                            />
+                            @if (editPriceControl.touched && editPriceControl.invalid) {
+                              <span class="field-error">Enter a valid nightly rate.</span>
+                            }
+                          </div>
+                        } @else {
+                          {{
+                            rt.pricePerNight
+                              | currency: (rt.currency || 'USD') : 'symbol' : '1.0-2'
+                          }}
+                        }
+                      </td>
                       <td>{{ rt.count }}</td>
+                      <td class="room-actions-cell">
+                        @if (editingPriceRoomTypeId() === rt.id) {
+                          <div class="inline-price-actions">
+                            <button
+                              type="button"
+                              class="btn btn-primary btn-sm"
+                              [disabled]="savingRoomTypePrice() || editPriceControl.invalid"
+                              (click)="saveRoomTypePrice(rt)"
+                            >
+                              {{ savingRoomTypePrice() ? 'Saving...' : 'Save' }}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-outline btn-sm"
+                              [disabled]="savingRoomTypePrice()"
+                              (click)="cancelEditRoomTypePrice()"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        } @else {
+                          <button
+                            type="button"
+                            class="btn btn-outline btn-sm"
+                            [disabled]="savingRoomTypePrice()"
+                            (click)="startEditRoomTypePrice(rt)"
+                          >
+                            Edit Price
+                          </button>
+                        }
+                      </td>
                     </tr>
                   }
                 </tbody>

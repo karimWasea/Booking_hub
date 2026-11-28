@@ -157,10 +157,25 @@
 }
 
 .confirm-prompt,
-.cancelled-note {
+.cancelled-note,
+.status-note {
   font-size: 0.88rem;
   font-weight: 600;
   color: var(--ink-secondary);
+}
+
+.policy-hint {
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.fee-value {
+  color: var(--brand);
 }
 
 @media (max-width: 560px) {

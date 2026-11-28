@@ -22,7 +22,13 @@ import {
 import { BookingHistoryService } from '../../core/services/booking-history.service';
 import { BookingsApiService } from '../../core/services/bookings-api.service';
 import { HotelsApiService } from '../../core/services/hotels-api.service';
-import { addDaysIso, calculateNights, todayUtcIso } from '../../core/utils/date.utils';
+import {
+  addDaysIso,
+  calculateNights,
+  calculateWeekendAwareTotal,
+  countWeekendNights,
+  todayUtcIso,
+} from '../../core/utils/date.utils';
 import { nonBlankValidator } from '../../core/utils/form.validators';
 import { ErrorBannerComponent } from '../../shared/components/error-banner.component';
 import { StarRatingComponent } from '../../shared/components/star-rating.component';
@@ -103,6 +109,11 @@ export class SearchPage implements OnInit {
     return calculateNights(checkIn, checkOut);
   });
 
+  readonly activeWeekendNights = computed(() => {
+    const { checkIn, checkOut } = this.searchDatesSignal();
+    return countWeekendNights(checkIn, checkOut);
+  });
+
   readonly minSearchCheckOut = computed(() => {
     const checkIn = this.searchCheckInSignal().trim();
     return checkIn ? addDaysIso(checkIn, 1) : this.todayIso;
@@ -118,13 +129,18 @@ export class SearchPage implements OnInit {
     return calculateNights(checkIn, checkOut);
   });
 
+  readonly modalWeekendNights = computed(() => {
+    const { checkIn, checkOut } = this.modalDates();
+    return countWeekendNights(checkIn, checkOut);
+  });
+
   readonly estimatedTotalPrice = computed(() => {
     const selected = this.selectedRoom();
-    const nights = this.modalNights();
-    if (!selected || nights <= 0) {
+    if (!selected) {
       return 0;
     }
-    return nights * selected.roomType.pricePerNight;
+    const { checkIn, checkOut } = this.modalDates();
+    return calculateWeekendAwareTotal(checkIn, checkOut, selected.roomType.pricePerNight);
   });
 
   constructor() {

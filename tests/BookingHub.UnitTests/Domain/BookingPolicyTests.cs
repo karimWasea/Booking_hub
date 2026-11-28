@@ -95,6 +95,20 @@ public sealed class BookingPolicyTests
     }
 
     [Fact]
+    public void GetCancellationFailure_ReturnsNone_ForPendingBookingBeforeDeadline()
+    {
+        DateTimeOffset now = new(2027, 1, 5, 12, 0, 0, TimeSpan.Zero);
+
+        CancellationFailure failure = BookingPolicy.GetCancellationFailure(
+            BookingStatus.Pending,
+            CheckIn,
+            now,
+            cancellationHours: 0);
+
+        failure.ShouldBe(CancellationFailure.None);
+    }
+
+    [Fact]
     public void GetCancellationFailure_AllowsCancellationOnTheCheckInDay_WhenHoursAreZero()
     {
         DateTimeOffset now = new(2027, 1, 10, 18, 0, 0, TimeSpan.Zero);
@@ -146,6 +160,18 @@ public sealed class BookingPolicyTests
             cancellationHours: 0);
 
         failure.ShouldBe(CancellationFailure.AlreadyCancelled);
+    }
+
+    [Fact]
+    public void GetCancellationFailure_ReturnsAlreadyCompleted_ForCompletedBookings()
+    {
+        CancellationFailure failure = BookingPolicy.GetCancellationFailure(
+            BookingStatus.Completed,
+            CheckIn,
+            new DateTimeOffset(2027, 1, 5, 12, 0, 0, TimeSpan.Zero),
+            cancellationHours: 0);
+
+        failure.ShouldBe(CancellationFailure.AlreadyCompleted);
     }
 
     [Fact]

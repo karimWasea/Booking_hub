@@ -13,6 +13,13 @@ using Serilog.Formatting.Compact;
 
 var builder = WebApplication.CreateBuilder(args);
 
+string? port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port) &&
+    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port.Trim()}");
+}
+
 builder.Host.UseSerilog((context, services, loggerConfiguration) =>
     loggerConfiguration
         .ReadFrom.Configuration(context.Configuration)
@@ -61,6 +68,25 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+bool autoMigrate = builder.Configuration.GetValue<bool?>("Database:AutoMigrate")
+    ?? app.Environment.IsDevelopment();
+bool seedOnStartup = builder.Configuration.GetValue<bool?>("Database:Seed")
+    ?? app.Environment.IsDevelopment();
+bool openApiEnabled = builder.Configuration.GetValue<bool?>("OpenApi:Enabled")
+    ?? app.Environment.IsDevelopment();
+
+if (autoMigrate)
+{
+    using IServiceScope scope = app.Services.CreateScope();
+    AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await dbContext.Database.MigrateAsync();
+
+    if (seedOnStartup)
+    {
+        await DbSeeder.SeedAsync(dbContext);
+    }
+}
+
 app.UseSerilogRequestLogging(options =>
 {
     options.MessageTemplate =
@@ -77,30 +103,45 @@ app.UseSerilogRequestLogging(options =>
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
-app.UseCors("Frontend");
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsProduction() &&
+    builder.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 {
-    using (IServiceScope scope = app.Services.CreateScope())
+    app.UseHttpsRedirection();
+}
+
+string? webRoot = app.Environment.WebRootPath;
+bool hasSpa = !string.IsNullOrEmpty(webRoot) && File.Exists(Path.Combine(webRoot, "index.html"));
+
+if (hasSpa)
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
+
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api", out PathString remainder) &&
+        remainder.HasValue)
     {
-        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await dbContext.Database.MigrateAsync();
-        await DbSeeder.SeedAsync(dbContext);
+        context.Request.Path = remainder;
     }
 
+    await next();
+});
+
+app.UseRouting();
+app.UseCors("Frontend");
+app.UseAuthorization();
+
+if (openApiEnabled)
+{
     app.MapOpenApi();
     app.MapScalarApiReference(options =>
     {
         options.WithTitle("BookingHub API");
     });
 }
-else if (app.Environment.IsProduction() &&
-         builder.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
-{
-    app.UseHttpsRedirection();
-}
-
-app.UseAuthorization();
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
@@ -112,6 +153,11 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 });
 
 app.MapControllers();
+
+if (hasSpa)
+{
+    app.MapFallbackToFile("index.html");
+}
 
 app.Run();
 

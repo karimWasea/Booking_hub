@@ -2,7 +2,6 @@ using BookingHub.Infrastructure.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 
@@ -30,7 +29,10 @@ public sealed class BookingApiFactory : WebApplicationFactory<Program>, IAsyncLi
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:DefaultConnection", _postgres.GetConnectionString());
         builder.UseSetting("Booking:MaxNights", "30");
+        builder.UseSetting("Booking:FreeCancellationHours", "48");
         builder.UseSetting("Booking:CancellationHours", "0");
+        builder.UseSetting("Database:AutoMigrate", "false");
+        builder.UseSetting("Database:Seed", "false");
     }
 
     async Task IAsyncLifetime.DisposeAsync()

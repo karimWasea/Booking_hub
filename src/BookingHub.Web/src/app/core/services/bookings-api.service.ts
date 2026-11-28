@@ -19,4 +19,11 @@ export class BookingsApiService {
   cancel(id: string): Observable<BookingResponse> {
     return this.http.post<BookingResponse>(`${this.baseUrl}/${encodeURIComponent(id)}/cancel`, {});
   }
+
+  complete(id: string): Observable<BookingResponse> {
+    return this.http.post<BookingResponse>(
+      `${this.baseUrl}/${encodeURIComponent(id)}/complete`,
+      {},
+    );
+  }
 }

@@ -1,5 +1,4 @@
 using BookingHub.Domain.Entities;
-using BookingHub.Domain.Services;
 
 namespace BookingHub.Application.Dtos;
 
@@ -28,25 +27,33 @@ public sealed record BookingResponse(
     decimal TotalPrice,
     BookingStatus Status,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset? CancelledAtUtc);
+    DateTimeOffset? CancelledAtUtc,
+    string Currency = "USD",
+    decimal? CancellationFee = null,
+    DateTimeOffset? ConfirmedAtUtc = null,
+    DateTimeOffset? CompletedAtUtc = null);
 
 public static class BookingMappings
 {
     public static BookingResponse ToResponse(this Booking booking, Hotel hotel, RoomType roomType) =>
         new(
-            booking.Id,
-            hotel.Id,
+            booking.Id.Value,
+            hotel.Id.Value,
             hotel.Name,
-            roomType.Id,
+            roomType.Id.Value,
             roomType.Name,
             booking.GuestName,
-            booking.GuestEmail,
-            booking.CheckIn,
-            booking.CheckOut,
-            BookingPolicy.CalculateNights(booking.CheckIn, booking.CheckOut),
+            booking.GuestEmail.Value,
+            booking.Stay.CheckIn,
+            booking.Stay.CheckOut,
+            booking.Stay.Nights,
             booking.Guests,
-            booking.TotalPrice,
+            booking.TotalPrice.Amount,
             booking.Status,
             booking.CreatedAtUtc,
-            booking.CancelledAtUtc);
+            booking.CancelledAtUtc,
+            booking.TotalPrice.Currency,
+            booking.CancellationFee?.Amount,
+            booking.ConfirmedAtUtc,
+            booking.CompletedAtUtc);
 }

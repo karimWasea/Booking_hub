@@ -53,6 +53,8 @@ export class AdminPage implements OnInit {
   readonly roomTypes = signal<RoomTypeResponse[]>([]);
   readonly loadingRoomTypes = signal(false);
   readonly addingRoomType = signal(false);
+  readonly editingPriceRoomTypeId = signal<string | null>(null);
+  readonly savingRoomTypePrice = signal(false);
   readonly roomTypeError = signal<ParsedApiError | null>(null);
   readonly roomTypeSuccess = signal<string | null>(null);
 
@@ -88,6 +90,12 @@ export class AdminPage implements OnInit {
     pricePerNight: [120, [Validators.required, Validators.min(0.01), Validators.max(1_000_000)]],
     count: [5, [Validators.required, Validators.min(1), Validators.max(10_000)]],
   });
+
+  readonly editPriceControl = this.fb.nonNullable.control(0.01, [
+    Validators.required,
+    Validators.min(0.01),
+    Validators.max(1_000_000),
+  ]);
 
   constructor() {
     this.roomTypesTrigger$
@@ -131,6 +139,8 @@ export class AdminPage implements OnInit {
     this.selectedHotelId.set(null);
     this.roomTypesTrigger$.next(null);
     this.confirmingDelete.set(false);
+    this.editingPriceRoomTypeId.set(null);
+    this.savingRoomTypePrice.set(false);
     this.hotelActionError.set(null);
     this.hotelSuccessMessage.set(null);
     this.roomTypeError.set(null);
@@ -149,6 +159,8 @@ export class AdminPage implements OnInit {
     this.isCreatingNew.set(false);
     this.selectedHotelId.set(hotel.id);
     this.confirmingDelete.set(false);
+    this.editingPriceRoomTypeId.set(null);
+    this.savingRoomTypePrice.set(false);
     this.hotelActionError.set(null);
     this.hotelSuccessMessage.set(null);
     this.roomTypeError.set(null);
@@ -330,6 +342,63 @@ export class AdminPage implements OnInit {
         error: (err) => {
           this.addingRoomType.set(false);
           this.roomTypeError.set(parseApiError(err, 'Unable to add room type'));
+        },
+      });
+  }
+
+  startEditRoomTypePrice(roomType: RoomTypeResponse): void {
+    this.editingPriceRoomTypeId.set(roomType.id);
+    this.editPriceControl.reset(roomType.pricePerNight);
+    this.roomTypeError.set(null);
+    this.roomTypeSuccess.set(null);
+  }
+
+  cancelEditRoomTypePrice(): void {
+    this.editingPriceRoomTypeId.set(null);
+    this.savingRoomTypePrice.set(false);
+  }
+
+  saveRoomTypePrice(roomType: RoomTypeResponse): void {
+    const hotelId = this.selectedHotelId();
+    if (
+      !hotelId ||
+      this.savingRoomTypePrice() ||
+      this.editingPriceRoomTypeId() !== roomType.id
+    ) {
+      return;
+    }
+
+    const nextPrice = Number(this.editPriceControl.value);
+    if (this.editPriceControl.invalid || !Number.isFinite(nextPrice) || nextPrice < 0.01) {
+      this.editPriceControl.markAsTouched();
+      return;
+    }
+
+    this.savingRoomTypePrice.set(true);
+    this.roomTypeError.set(null);
+    this.roomTypeSuccess.set(null);
+
+    this.hotelsApi
+      .changeRoomTypePrice(hotelId, roomType.id, nextPrice)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updated) => {
+          this.savingRoomTypePrice.set(false);
+          this.editingPriceRoomTypeId.set(null);
+          if (this.selectedHotelId() === hotelId) {
+            this.roomTypes.update((list) =>
+              list
+                .map((item) => (item.id === updated.id ? updated : item))
+                .sort((a, b) => a.pricePerNight - b.pricePerNight || a.name.localeCompare(b.name)),
+            );
+          }
+          this.roomTypeSuccess.set(
+            `Updated "${updated.name}" rate to $${updated.pricePerNight.toFixed(2)} / night.`,
+          );
+        },
+        error: (err) => {
+          this.savingRoomTypePrice.set(false);
+          this.roomTypeError.set(parseApiError(err, 'Unable to update room type price'));
         },
       });
   }

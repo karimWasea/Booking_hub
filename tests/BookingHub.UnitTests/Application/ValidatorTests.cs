@@ -94,6 +94,39 @@ public sealed class ValidatorTests
         result.IsValid.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(1000000.01)]
+    public void ChangeRoomTypePriceRequestValidator_Fails_WhenPriceOutOfRange(decimal price)
+    {
+        var validator = new ChangeRoomTypePriceRequestValidator();
+
+        ValidationResult result = validator.Validate(new ChangeRoomTypePriceRequest
+        {
+            PricePerNight = price
+        });
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldContain(e => e.PropertyName == nameof(ChangeRoomTypePriceRequest.PricePerNight));
+    }
+
+    [Theory]
+    [InlineData(0.01)]
+    [InlineData(250.00)]
+    [InlineData(1000000.00)]
+    public void ChangeRoomTypePriceRequestValidator_Succeeds_WhenPriceWithinRange(decimal price)
+    {
+        var validator = new ChangeRoomTypePriceRequestValidator();
+
+        ValidationResult result = validator.Validate(new ChangeRoomTypePriceRequest
+        {
+            PricePerNight = price
+        });
+
+        result.IsValid.ShouldBeTrue();
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;

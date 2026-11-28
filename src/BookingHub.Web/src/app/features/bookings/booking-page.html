@@ -3,7 +3,10 @@
     <div>
       <span class="eyebrow">Guest Reservations</span>
       <h1>My Booking</h1>
-      <p>Look up a reservation by confirmation ID to review dates, price, or cancel your stay.</p>
+      <p>
+        Look up a reservation by confirmation ID to review dates, price, complete, or cancel your
+        stay.
+      </p>
     </div>
     <a class="btn btn-outline" routerLink="/">← Back to Search</a>
   </div>
@@ -35,11 +38,7 @@
             (click)="selectRecent(item.id)"
           >
             <span>{{ item.hotelName }} · {{ item.roomTypeName }}</span>
-            <span
-              class="badge"
-              [class.badge-teal]="item.status === 'Confirmed'"
-              [class.badge-muted]="item.status === 'Cancelled'"
-            >
+            <span [class]="'badge ' + statusBadgeClass(item.status)">
               {{ item.status }}
             </span>
           </button>
@@ -53,7 +52,30 @@
   @if (cancelSuccess()) {
     <div class="success-banner" role="status">
       <div>
-        <strong>Reservation cancelled.</strong> Your room inventory has been released back to availability.
+        <strong>Reservation cancelled.</strong> Your room inventory has been released back to
+        availability.
+        @if (booking(); as cancelled) {
+          @if (cancelled.cancellationFee && cancelled.cancellationFee > 0) {
+            Cancellation fee:
+            <strong>
+              {{
+                cancelled.cancellationFee
+                  | currency: (cancelled.currency || 'USD') : 'symbol' : '1.2-2'
+              }}
+            </strong>.
+          } @else {
+            <span>Free cancellation ($0.00).</span>
+          }
+        }
+      </div>
+      <a class="btn btn-outline btn-sm" routerLink="/">Book another stay →</a>
+    </div>
+  }
+
+  @if (completeSuccess()) {
+    <div class="success-banner" role="status">
+      <div>
+        <strong>Stay marked completed.</strong> Thank you for choosing BookingHub.
       </div>
       <a class="btn btn-outline btn-sm" routerLink="/">Book another stay →</a>
     </div>
@@ -65,11 +87,7 @@
     <article class="card booking-pass">
       <div class="pass-header">
         <div>
-          <span
-            class="badge"
-            [class.badge-teal]="current.status === 'Confirmed'"
-            [class.badge-danger]="current.status === 'Cancelled'"
-          >
+          <span [class]="'badge ' + statusBadgeClass(current.status)">
             {{ current.status }}
           </span>
           <h2>{{ current.hotelName }}</h2>
@@ -78,7 +96,9 @@
 
         <div class="pass-total">
           <span class="field-label">Total Stay Price</span>
-          <strong>{{ current.totalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+          <strong>
+            {{ current.totalPrice | currency: (current.currency || 'USD') : 'symbol' : '1.2-2' }}
+          </strong>
           <span class="nights-note">{{ current.nights }} night(s)</span>
         </div>
       </div>
@@ -104,11 +124,48 @@
           <dt>Booked At (UTC)</dt>
           <dd>{{ current.createdAtUtc | date: 'medium' : 'UTC' }}</dd>
         </div>
-        <div>
-          <dt>Cancelled At (UTC)</dt>
-          <dd>{{ current.cancelledAtUtc ? (current.cancelledAtUtc | date: 'medium' : 'UTC') : '—' }}</dd>
-        </div>
+        @if (current.confirmedAtUtc) {
+          <div>
+            <dt>Confirmed At (UTC)</dt>
+            <dd>{{ current.confirmedAtUtc | date: 'medium' : 'UTC' }}</dd>
+          </div>
+        }
+        @if (current.status === 'Completed' || current.completedAtUtc) {
+          <div>
+            <dt>Completed At (UTC)</dt>
+            <dd>
+              {{ current.completedAtUtc ? (current.completedAtUtc | date: 'medium' : 'UTC') : '—' }}
+            </dd>
+          </div>
+        }
+        @if (current.status === 'Cancelled' || current.cancelledAtUtc) {
+          <div>
+            <dt>Cancelled At (UTC)</dt>
+            <dd>
+              {{ current.cancelledAtUtc ? (current.cancelledAtUtc | date: 'medium' : 'UTC') : '—' }}
+            </dd>
+          </div>
+        }
+        @if (current.status === 'Cancelled') {
+          <div>
+            <dt>Cancellation Fee</dt>
+            <dd class="fee-value">
+              @if (current.cancellationFee && current.cancellationFee > 0) {
+                {{
+                  current.cancellationFee
+                    | currency: (current.currency || 'USD') : 'symbol' : '1.2-2'
+                }}
+              } @else {
+                Free cancellation ($0.00)
+              }
+            </dd>
+          </div>
+        }
       </dl>
+
+      <p class="policy-hint">
+        Cancellation policy: Free cancellation up to 48h before check-in; 1-night fee afterwards.
+      </p>
 
       <div class="pass-footer">
         <div class="id-copy">
@@ -140,12 +197,29 @@
                 {{ cancelling() ? 'Cancelling...' : 'Confirm Cancellation' }}
               </button>
             } @else {
-              <button type="button" class="btn btn-danger" (click)="requestCancel()">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                [disabled]="completing()"
+                (click)="markCompleted()"
+              >
+                {{ completing() ? 'Completing...' : 'Mark Completed' }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger"
+                [disabled]="completing()"
+                (click)="requestCancel()"
+              >
                 Cancel Reservation
               </button>
             }
+          } @else if (current.status === 'Completed') {
+            <span class="status-note">This stay has been completed.</span>
+          } @else if (current.status === 'Pending') {
+            <span class="status-note">This booking is pending confirmation.</span>
           } @else {
-            <span class="cancelled-note">This booking is already cancelled.</span>
+            <span class="cancelled-note">This booking is cancelled.</span>
           }
         </div>
       </div>

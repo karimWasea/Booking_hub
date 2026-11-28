@@ -29,20 +29,47 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
     }
 
     [Fact]
+    public async Task ApiPrefixRewrite_ForwardsApiPrefixedRoutes()
+    {
+        string city = $"ApiPrefix-{Guid.NewGuid():N}";
+        HttpResponseMessage createHotelResponse = await _client.PostAsJsonAsync("/api/hotels", new
+        {
+            name = $"Prefix Hotel {Guid.NewGuid():N}",
+            city,
+            address = "10 Corniche El Nil",
+            stars = 4,
+            description = "Created via /api prefix."
+        });
+        createHotelResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        HotelResponse hotel = (await createHotelResponse.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+
+        HttpResponseMessage getDirect = await _client.GetAsync($"/hotels/{hotel.Id}");
+        getDirect.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        HttpResponseMessage getPrefixed = await _client.GetAsync($"/api/hotels/{hotel.Id}");
+        getPrefixed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        HotelResponse fetched = (await getPrefixed.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+        fetched.Id.ShouldBe(hotel.Id);
+    }
+
+    [Fact]
     public async Task FullFlow_CreateHotel_Search_Book_Cancel()
     {
         string city = $"Testville-{Guid.NewGuid():N}";
         HotelResponse hotel = await CreateHotelAsync(city);
         RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 150.00m, count: 2);
 
-        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
+        // Deterministic Mon -> Thu stay (Mon, Tue, Wed = 3 weekday nights, > 48h before check-in).
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 10);
         DateOnly checkOut = checkIn.AddDays(3);
 
-        PagedResponse<HotelSearchItemResponse> search = await SearchAsync(city, checkIn, checkOut, guests: 2);
-        HotelSearchItemResponse item = search.Items.Single(item => item.Id == hotel.Id);
-        AvailableRoomTypeResponse foundRoomType = item.RoomTypes.Single(rt => rt.Id == roomType.Id);
-        foundRoomType.AvailableCount.ShouldBe(2);
-        foundRoomType.TotalPrice.ShouldBe(450.00m);
+        PagedResponse<HotelSearchItemResponse> searchBefore = await SearchAsync(city, checkIn, checkOut, guests: 2);
+        AvailableRoomTypeResponse foundBefore = searchBefore.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id);
+        foundBefore.AvailableCount.ShouldBe(2);
+        foundBefore.TotalPrice.ShouldBe(450.00m);
 
         HttpResponseMessage bookingResponse = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 2);
         bookingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
@@ -50,8 +77,18 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         BookingResponse booking =
             (await bookingResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
         booking.TotalPrice.ShouldBe(450.00m);
+        booking.Currency.ShouldBe("USD");
         booking.Nights.ShouldBe(3);
         booking.Status.ShouldBe(BookingStatus.Confirmed);
+        booking.ConfirmedAtUtc.ShouldNotBeNull();
+        booking.CancellationFee.ShouldBeNull();
+
+        PagedResponse<HotelSearchItemResponse> searchAfterBook = await SearchAsync(city, checkIn, checkOut, guests: 2);
+        AvailableRoomTypeResponse foundAfterBook = searchAfterBook.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id);
+        foundAfterBook.AvailableCount.ShouldBe(1);
 
         HttpResponseMessage getResponse = await _client.GetAsync($"/bookings/{booking.Id}");
         getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -63,26 +100,209 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
             (await cancelResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
         cancelled.Status.ShouldBe(BookingStatus.Cancelled);
         cancelled.CancelledAtUtc.ShouldNotBeNull();
+        cancelled.CancellationFee.ShouldBe(0m);
+
+        PagedResponse<HotelSearchItemResponse> searchAfterCancel = await SearchAsync(city, checkIn, checkOut, guests: 2);
+        AvailableRoomTypeResponse foundAfterCancel = searchAfterCancel.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id);
+        foundAfterCancel.AvailableCount.ShouldBe(2);
     }
 
     [Fact]
-    public async Task CreateBooking_ConcurrentRequestsForLastRoom_PreventsOverbooking()
+    public async Task CreateBooking_TwentyParallelRequestsForLastRoom_ExactlyOneSucceeds()
     {
         string city = $"Concurrent-{Guid.NewGuid():N}";
         HotelResponse hotel = await CreateHotelAsync(city);
         RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 200.00m, count: 1);
 
-        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(15);
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 14);
         DateOnly checkOut = checkIn.AddDays(2);
 
-        Task<HttpResponseMessage>[] tasks = Enumerable.Range(0, 4)
+        Task<HttpResponseMessage>[] tasks = Enumerable.Range(0, 20)
             .Select(_ => PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 2))
             .ToArray();
 
         HttpResponseMessage[] responses = await Task.WhenAll(tasks);
 
         responses.Count(r => r.StatusCode == HttpStatusCode.Created).ShouldBe(1);
-        responses.Count(r => r.StatusCode == HttpStatusCode.Conflict).ShouldBe(3);
+        responses.Count(r => r.StatusCode == HttpStatusCode.Conflict).ShouldBe(19);
+
+        PagedResponse<HotelSearchItemResponse> searchAfter = await SearchAsync(city, checkIn, checkOut, guests: 2);
+        searchAfter.Items.ShouldNotContain(item => item.Id == hotel.Id);
+    }
+
+    [Fact]
+    public async Task WeekendPricing_AppliesTwentyPercentSurchargeOnFridayAndSaturdayNights()
+    {
+        string city = $"Weekend-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 100.00m, count: 2);
+
+        // Mon -> Thu (Mon, Tue, Wed = 3 regular nights -> 300.00)
+        DateOnly weekdayCheckIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 10);
+        DateOnly weekdayCheckOut = weekdayCheckIn.AddDays(3);
+
+        PagedResponse<HotelSearchItemResponse> weekdaySearch =
+            await SearchAsync(city, weekdayCheckIn, weekdayCheckOut, guests: 2);
+        weekdaySearch.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id)
+            .TotalPrice.ShouldBe(300.00m);
+
+        HttpResponseMessage weekdayBookingResponse =
+            await PostBookingAsync(roomType.Id, weekdayCheckIn, weekdayCheckOut, guests: 2);
+        weekdayBookingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse weekdayBooking =
+            (await weekdayBookingResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+        weekdayBooking.TotalPrice.ShouldBe(300.00m);
+
+        // Fri -> Mon (Fri +20% = 120, Sat +20% = 120, Sun regular = 100 -> 340.00)
+        DateOnly weekendCheckIn = NextDayOfWeek(DayOfWeek.Friday, minDaysAhead: 10);
+        DateOnly weekendCheckOut = weekendCheckIn.AddDays(3);
+
+        PagedResponse<HotelSearchItemResponse> weekendSearch =
+            await SearchAsync(city, weekendCheckIn, weekendCheckOut, guests: 2);
+        weekendSearch.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id)
+            .TotalPrice.ShouldBe(340.00m);
+
+        HttpResponseMessage weekendBookingResponse =
+            await PostBookingAsync(roomType.Id, weekendCheckIn, weekendCheckOut, guests: 2);
+        weekendBookingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse weekendBooking =
+            (await weekendBookingResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+        weekendBooking.TotalPrice.ShouldBe(340.00m);
+    }
+
+    [Fact]
+    public async Task ChangeRoomTypePrice_UpdatesPrice_AndValidatesErrors()
+    {
+        HotelResponse hotel = await CreateHotelAsync($"PriceChange-{Guid.NewGuid():N}");
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 150.00m, count: 3);
+
+        HttpResponseMessage patchResponse = await _client.PatchAsJsonAsync(
+            $"/hotels/{hotel.Id}/room-types/{roomType.Id}/price",
+            new { pricePerNight = 225.50m });
+        patchResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        RoomTypeResponse updated = (await patchResponse.Content.ReadFromJsonAsync<RoomTypeResponse>(JsonOptions))!;
+        updated.Id.ShouldBe(roomType.Id);
+        updated.PricePerNight.ShouldBe(225.50m);
+
+        HttpResponseMessage listResponse = await _client.GetAsync($"/hotels/{hotel.Id}/room-types");
+        listResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        IReadOnlyList<RoomTypeResponse> roomTypes =
+            (await listResponse.Content.ReadFromJsonAsync<IReadOnlyList<RoomTypeResponse>>(JsonOptions))!;
+        roomTypes.Single(rt => rt.Id == roomType.Id).PricePerNight.ShouldBe(225.50m);
+
+        HttpResponseMessage invalidPriceResponse = await _client.PatchAsJsonAsync(
+            $"/hotels/{hotel.Id}/room-types/{roomType.Id}/price",
+            new { pricePerNight = 0m });
+        invalidPriceResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        HttpResponseMessage missingRoomTypeResponse = await _client.PatchAsJsonAsync(
+            $"/hotels/{hotel.Id}/room-types/{Guid.NewGuid()}/price",
+            new { pricePerNight = 199.00m });
+        missingRoomTypeResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        ProblemDetails? missingProblem =
+            await missingRoomTypeResponse.Content.ReadFromJsonAsync<ProblemDetails>(JsonOptions);
+        missingProblem.ShouldNotBeNull();
+        missingProblem.Extensions.ShouldContainKey("errorCode");
+    }
+
+    [Fact]
+    public async Task CompleteBooking_TransitionsToCompleted_AndRejectsCancellation()
+    {
+        string city = $"Complete-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 140.00m, count: 1);
+
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 10);
+        DateOnly checkOut = checkIn.AddDays(2);
+
+        HttpResponseMessage createdResponse = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 1);
+        createdResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse created = (await createdResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+
+        HttpResponseMessage completeResponse = await _client.PostAsync($"/bookings/{created.Id}/complete", null);
+        completeResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        BookingResponse completed = (await completeResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+        completed.Status.ShouldBe(BookingStatus.Completed);
+        completed.CompletedAtUtc.ShouldNotBeNull();
+
+        HttpResponseMessage cancelCompleted = await _client.PostAsync($"/bookings/{created.Id}/cancel", null);
+        cancelCompleted.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        ProblemDetails? problem = await cancelCompleted.Content.ReadFromJsonAsync<ProblemDetails>(JsonOptions);
+        problem.ShouldNotBeNull();
+        problem.Extensions.ShouldContainKey("errorCode");
+
+        HttpResponseMessage completeMissing = await _client.PostAsync($"/bookings/{Guid.NewGuid()}/complete", null);
+        completeMissing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task CancelBooking_ComputesFeeByWindow_AndRestoresSearchAvailability()
+    {
+        string city = $"CancelFee-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 180.00m, count: 1);
+
+        // Case 1: > 48h before check-in -> free cancellation (fee == 0) and room returns to search.
+        DateOnly farCheckIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 8);
+        DateOnly farCheckOut = farCheckIn.AddDays(2);
+
+        HttpResponseMessage farBookingResponse = await PostBookingAsync(roomType.Id, farCheckIn, farCheckOut, guests: 2);
+        farBookingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse farBooking =
+            (await farBookingResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+
+        PagedResponse<HotelSearchItemResponse> whileBooked = await SearchAsync(city, farCheckIn, farCheckOut, guests: 2);
+        whileBooked.Items.ShouldNotContain(item => item.Id == hotel.Id);
+
+        HttpResponseMessage freeCancelResponse = await _client.PostAsync($"/bookings/{farBooking.Id}/cancel", null);
+        freeCancelResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        BookingResponse freeCancelled =
+            (await freeCancelResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+        freeCancelled.Status.ShouldBe(BookingStatus.Cancelled);
+        freeCancelled.CancellationFee.ShouldBe(0m);
+
+        PagedResponse<HotelSearchItemResponse> afterFreeCancel =
+            await SearchAsync(city, farCheckIn, farCheckOut, guests: 2);
+        afterFreeCancel.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id)
+            .AvailableCount.ShouldBe(1);
+
+        // Case 2: Within 48h before check-in (checkIn = tomorrow) -> 1-night fee (180.00) and room returns to search.
+        DateOnly nearCheckIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
+        DateOnly nearCheckOut = nearCheckIn.AddDays(2);
+
+        HttpResponseMessage nearBookingResponse =
+            await PostBookingAsync(roomType.Id, nearCheckIn, nearCheckOut, guests: 2);
+        nearBookingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse nearBooking =
+            (await nearBookingResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+
+        HttpResponseMessage lateCancelResponse = await _client.PostAsync($"/bookings/{nearBooking.Id}/cancel", null);
+        lateCancelResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        BookingResponse lateCancelled =
+            (await lateCancelResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+        lateCancelled.Status.ShouldBe(BookingStatus.Cancelled);
+        lateCancelled.CancellationFee.ShouldBe(180.00m);
+
+        PagedResponse<HotelSearchItemResponse> afterLateCancel =
+            await SearchAsync(city, nearCheckIn, nearCheckOut, guests: 2);
+        afterLateCancel.Items
+            .Single(item => item.Id == hotel.Id)
+            .RoomTypes
+            .Single(rt => rt.Id == roomType.Id)
+            .AvailableCount.ShouldBe(1);
     }
 
     [Fact]
@@ -92,7 +312,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         HotelResponse hotel = await CreateHotelAsync(city);
         RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 120.00m, count: 1);
 
-        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(12);
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 12);
         DateOnly checkOut = checkIn.AddDays(2);
 
         HttpResponseMessage createdResponse = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 1);
@@ -105,6 +325,9 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
 
         HttpResponseMessage secondCancel = await _client.PostAsync($"/bookings/{booking.Id}/cancel", null);
         secondCancel.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        ProblemDetails? problem = await secondCancel.Content.ReadFromJsonAsync<ProblemDetails>(JsonOptions);
+        problem.ShouldNotBeNull();
+        problem.Extensions.ShouldContainKey("errorCode");
     }
 
     [Fact]
@@ -121,7 +344,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
 
         HotelResponse bookedHotel = await CreateHotelAsync($"Booked-{Guid.NewGuid():N}");
         RoomTypeResponse roomType = await CreateRoomTypeAsync(bookedHotel.Id, pricePerNight: 110.00m, count: 1);
-        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(14);
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 14);
         HttpResponseMessage booked = await PostBookingAsync(roomType.Id, checkIn, checkIn.AddDays(2), guests: 1);
         booked.StatusCode.ShouldBe(HttpStatusCode.Created);
 
@@ -197,7 +420,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
     [Fact]
     public async Task CreateBooking_WithUnknownRoomType_ReturnsNotFound()
     {
-        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 10);
         DateOnly checkOut = checkIn.AddDays(2);
 
         HttpResponseMessage response = await PostBookingAsync(Guid.NewGuid(), checkIn, checkOut, guests: 1);
@@ -212,7 +435,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         HotelResponse hotel = await CreateHotelAsync(city);
         RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 100.00m, count: 1);
 
-        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 10);
         DateOnly checkOut = checkIn.AddDays(31);
 
         HttpResponseMessage response = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 1);
@@ -223,6 +446,13 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
             await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(JsonOptions);
         problem.ShouldNotBeNull();
         problem.Errors.ShouldContainKey("CheckOut");
+    }
+
+    private static DateOnly NextDayOfWeek(DayOfWeek targetDay, int minDaysAhead = 7)
+    {
+        DateOnly date = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(minDaysAhead);
+        int offset = ((int)targetDay - (int)date.DayOfWeek + 7) % 7;
+        return date.AddDays(offset);
     }
 
     private Task<HttpResponseMessage> PostBookingAsync(

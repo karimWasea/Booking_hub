@@ -25,6 +25,7 @@ export interface RoomTypeResponse {
   capacity: number;
   pricePerNight: number;
   count: number;
+  currency?: string;
 }
 
 export interface CreateRoomTypeRequest {
@@ -32,6 +33,10 @@ export interface CreateRoomTypeRequest {
   capacity: number;
   pricePerNight: number;
   count: number;
+}
+
+export interface ChangeRoomTypePriceRequest {
+  pricePerNight: number;
 }
 
 export interface SearchHotelsQuery {
@@ -50,6 +55,7 @@ export interface AvailableRoomTypeResponse {
   pricePerNight: number;
   availableCount: number;
   totalPrice: number | null;
+  currency?: string;
 }
 
 export interface HotelSearchItemResponse {
@@ -70,7 +76,7 @@ export interface PagedResponse<T> {
   totalPages: number;
 }
 
-export type BookingStatus = 'Confirmed' | 'Cancelled';
+export type BookingStatus = 'Pending' | 'Confirmed' | 'Cancelled' | 'Completed';
 
 export interface CreateBookingRequest {
   roomTypeId: string;
@@ -94,9 +100,13 @@ export interface BookingResponse {
   nights: number;
   guests: number;
   totalPrice: number;
+  currency?: string;
+  cancellationFee?: number | null;
   status: BookingStatus;
   createdAtUtc: string;
+  confirmedAtUtc?: string | null;
   cancelledAtUtc: string | null;
+  completedAtUtc?: string | null;
 }
 
 export interface ProblemDetails {

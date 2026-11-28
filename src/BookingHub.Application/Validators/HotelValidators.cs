@@ -51,3 +51,12 @@ public sealed class CreateRoomTypeRequestValidator : AbstractValidator<CreateRoo
             .InclusiveBetween(1, 10_000);
     }
 }
+
+public sealed class ChangeRoomTypePriceRequestValidator : AbstractValidator<ChangeRoomTypePriceRequest>
+{
+    public ChangeRoomTypePriceRequestValidator()
+    {
+        RuleFor(x => x.PricePerNight)
+            .InclusiveBetween(0.01m, 1_000_000m);
+    }
+}

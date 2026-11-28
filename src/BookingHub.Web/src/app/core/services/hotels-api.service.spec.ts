@@ -76,6 +76,30 @@ describe('HotelsApiService', () => {
       capacity: 4,
       pricePerNight: 220,
       count: 3,
+      currency: 'USD',
     });
+  });
+
+  it('patches room type nightly price via changeRoomTypePrice', () => {
+    let responsePrice = 0;
+    service.changeRoomTypePrice('hotel-1', 'rt-1', 265.5).subscribe((rt) => {
+      responsePrice = rt.pricePerNight;
+    });
+
+    const req = httpMock.expectOne('/api/hotels/hotel-1/room-types/rt-1/price');
+    expect(req.request.method).toBe('PATCH');
+    expect(req.request.body).toEqual({ pricePerNight: 265.5 });
+
+    req.flush({
+      id: 'rt-1',
+      hotelId: 'hotel-1',
+      name: 'Deluxe Suite',
+      capacity: 4,
+      pricePerNight: 265.5,
+      count: 3,
+      currency: 'USD',
+    });
+
+    expect(responsePrice).toBe(265.5);
   });
 });

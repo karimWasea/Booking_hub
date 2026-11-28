@@ -1,5 +1,5 @@
-using BookingHub.Application.Common;
 using BookingHub.Application.Dtos;
+using BookingHub.Domain.Primitives;
 
 namespace BookingHub.Application.Services;
 
@@ -12,4 +12,6 @@ public interface IBookingService
         CancellationToken cancellationToken);
 
     Task<Result<BookingResponse>> CancelAsync(Guid id, CancellationToken cancellationToken);
+
+    Task<Result<BookingResponse>> CompleteAsync(Guid id, CancellationToken cancellationToken);
 }

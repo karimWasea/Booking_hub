@@ -1,7 +1,7 @@
 using BookingHub.Api.Extensions;
-using BookingHub.Application.Common;
 using BookingHub.Application.Dtos;
 using BookingHub.Application.Services;
+using BookingHub.Domain.Primitives;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BookingHub.Api.Controllers;
@@ -46,8 +46,13 @@ public class HotelsController(IHotelService hotelService) : ControllerBase
         CreateHotelRequest request,
         CancellationToken cancellationToken)
     {
-        HotelResponse hotel = await hotelService.CreateAsync(request, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = hotel.Id }, hotel);
+        Result<HotelResponse> result = await hotelService.CreateAsync(request, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return result.Error!.ToActionResult(this);
+        }
+
+        return CreatedAtAction(nameof(GetById), new { id = result.Value!.Id }, result.Value);
     }
 
     [HttpPut("{id:guid}")]
@@ -104,5 +109,20 @@ public class HotelsController(IHotelService hotelService) : ControllerBase
         }
 
         return CreatedAtAction(nameof(GetRoomTypes), new { id }, result.Value!);
+    }
+
+    [HttpPatch("{id:guid}/room-types/{roomTypeId:guid}/price")]
+    [ProducesResponseType<RoomTypeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<RoomTypeResponse>> ChangeRoomTypePrice(
+        Guid id,
+        Guid roomTypeId,
+        ChangeRoomTypePriceRequest request,
+        CancellationToken cancellationToken)
+    {
+        Result<RoomTypeResponse> result =
+            await hotelService.ChangeRoomTypePriceAsync(id, roomTypeId, request, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
     }
 }

@@ -16,7 +16,8 @@ public sealed record AvailableRoomTypeResponse(
     int Capacity,
     decimal PricePerNight,
     int AvailableCount,
-    decimal? TotalPrice);
+    decimal? TotalPrice,
+    string Currency = "USD");
 
 public sealed record HotelSearchItemResponse(
     Guid Id,

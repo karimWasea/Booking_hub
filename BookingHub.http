@@ -64,9 +64,17 @@ Content-Type: application/json
   "count": 5
 }
 
-### 10. Create a booking (3 nights x 175.00 = 525.00)
-# @name createBooking
+### 10. Change room type nightly price
 @roomTypeId = {{createRoomType.response.body.id}}
+PATCH {{baseUrl}}/hotels/{{createdHotelId}}/room-types/{{roomTypeId}}/price
+Content-Type: application/json
+
+{
+  "pricePerNight": 195.00
+}
+
+### 11. Create a booking (3 weekday nights x 195.00 = 585.00; Fri/Sat nights add +20%)
+# @name createBooking
 POST {{baseUrl}}/bookings
 Content-Type: application/json
 
@@ -79,20 +87,39 @@ Content-Type: application/json
   "guests": 2
 }
 
-### 11. View booking by ID
+### 12. View booking by ID
 @bookingId = {{createBooking.response.body.id}}
 GET {{baseUrl}}/bookings/{{bookingId}}
 Accept: application/json
 
-### 12. Cancel booking
+### 13. Cancel booking (free > 48h before check-in; 1-night fee inside 48h)
 POST {{baseUrl}}/bookings/{{bookingId}}/cancel
 Accept: application/json
 
-### 13. Attempt to cancel an already-cancelled booking (expects 409 Conflict ProblemDetails)
+### 14. Attempt to cancel an already-cancelled booking (expects 409 Conflict ProblemDetails)
 POST {{baseUrl}}/bookings/{{bookingId}}/cancel
 Accept: application/json
 
-### 14. Create a fresh hotel with a room type and delete it (cascades room types, expects 204)
+### 15. Create a booking to complete
+# @name createBookingToComplete
+POST {{baseUrl}}/bookings
+Content-Type: application/json
+
+{
+  "roomTypeId": "{{roomTypeId}}",
+  "guestName": "Sara Hassan",
+  "guestEmail": "sara@example.com",
+  "checkIn": "{{checkIn}}",
+  "checkOut": "{{checkOut}}",
+  "guests": 2
+}
+
+### 16. Complete booking (transitions Confirmed -> Completed)
+@completedBookingId = {{createBookingToComplete.response.body.id}}
+POST {{baseUrl}}/bookings/{{completedBookingId}}/complete
+Accept: application/json
+
+### 17. Create a fresh hotel with a room type and delete it (cascades room types, expects 204)
 # @name tempHotel
 POST {{baseUrl}}/hotels
 Content-Type: application/json
@@ -104,11 +131,11 @@ Content-Type: application/json
   "stars": 3
 }
 
-### 15. Delete temporary hotel (204 No Content)
+### 18. Delete temporary hotel (204 No Content)
 @tempHotelId = {{tempHotel.response.body.id}}
 DELETE {{baseUrl}}/hotels/{{tempHotelId}}
 
-### 16. Validation error example (past check-in & invalid email -> 400 ValidationProblemDetails)
+### 19. Validation error example (past check-in & invalid email -> 400 ValidationProblemDetails)
 POST {{baseUrl}}/bookings
 Content-Type: application/json
 
@@ -121,8 +148,8 @@ Content-Type: application/json
   "guests": 0
 }
 
-### 17. Liveness probe (200 as long as the process is running)
+### 20. Liveness probe (200 as long as the process is running)
 GET {{baseUrl}}/health/live
 
-### 18. Readiness probe (200 when PostgreSQL is reachable, 503 otherwise)
+### 21. Readiness probe (200 when PostgreSQL is reachable, 503 otherwise)
 GET {{baseUrl}}/health/ready

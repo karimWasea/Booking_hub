@@ -231,10 +231,23 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.75rem;
   padding: 0.85rem 1rem;
   background: var(--surface-warm);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+}
+
+.quote-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.quote-weekend-note {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--brand);
 }
 
 .modal-actions {

@@ -1,5 +1,5 @@
 using BookingHub.Domain.Entities;
-using BookingHub.Domain.ValueObjects;
+using BookingHub.Domain.Identifiers;
 
 namespace BookingHub.Application.Abstractions.Persistence;
 
@@ -14,4 +14,4 @@ public sealed record HotelSearchCriteria(
 public sealed record HotelSearchData(
     IReadOnlyList<Hotel> Hotels,
     int TotalCount,
-    IReadOnlyDictionary<Guid, IReadOnlyList<DateRange>> OverlappingBookings);
+    IReadOnlyDictionary<RoomTypeId, IReadOnlyList<RoomInventory>> Inventories);

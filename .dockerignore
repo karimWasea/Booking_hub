@@ -16,6 +16,7 @@
 .tmp-cli/
 Dockerfile
 docker-compose.yml
+railway.json
 .env
 .env.*
 
@@ -24,8 +25,11 @@ DentalSupplyAgent/
 job-search-tracker/
 ubuntu-setup/
 
-# Frontend (not needed by the API image)
-src/BookingHub.Web/
+# Frontend build artifacts and dependencies (rebuilt inside Docker)
+src/BookingHub.Web/node_modules/
+src/BookingHub.Web/dist/
+src/BookingHub.Web/.angular/
+src/BookingHub.Web/coverage/
 
 # Tests and docs are not part of the runtime image
 tests/

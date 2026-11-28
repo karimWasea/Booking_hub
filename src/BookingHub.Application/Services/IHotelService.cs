@@ -1,5 +1,5 @@
-using BookingHub.Application.Common;
 using BookingHub.Application.Dtos;
+using BookingHub.Domain.Primitives;
 
 namespace BookingHub.Application.Services;
 
@@ -13,7 +13,7 @@ public interface IHotelService
 
     Task<Result<HotelResponse>> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 
-    Task<HotelResponse> CreateAsync(CreateHotelRequest request, CancellationToken cancellationToken);
+    Task<Result<HotelResponse>> CreateAsync(CreateHotelRequest request, CancellationToken cancellationToken);
 
     Task<Result<HotelResponse>> UpdateAsync(
         Guid id,
@@ -29,5 +29,11 @@ public interface IHotelService
     Task<Result<RoomTypeResponse>> CreateRoomTypeAsync(
         Guid hotelId,
         CreateRoomTypeRequest request,
+        CancellationToken cancellationToken);
+
+    Task<Result<RoomTypeResponse>> ChangeRoomTypePriceAsync(
+        Guid hotelId,
+        Guid roomTypeId,
+        ChangeRoomTypePriceRequest request,
         CancellationToken cancellationToken);
 }

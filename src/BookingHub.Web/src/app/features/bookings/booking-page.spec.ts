@@ -123,4 +123,129 @@ describe('BookingPage', () => {
 
     expect(component.booking()?.id).toBe('booking-2');
   });
+
+  it('marks a confirmed booking as completed via POST /complete', async () => {
+    const fixture = TestBed.createComponent(BookingPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/bookings/booking-1').flush({
+      id: 'booking-1',
+      hotelId: 'h-1',
+      hotelName: 'Alexandria Corniche Grand',
+      roomTypeId: 'rt-1',
+      roomTypeName: 'Suite',
+      guestName: 'Amira Hassan',
+      guestEmail: 'amira@example.com',
+      checkIn: '2027-02-01',
+      checkOut: '2027-02-04',
+      nights: 3,
+      guests: 2,
+      totalPrice: 660,
+      currency: 'USD',
+      status: 'Confirmed',
+      createdAtUtc: '2027-01-10T10:00:00Z',
+      confirmedAtUtc: '2027-01-10T10:00:00Z',
+      cancelledAtUtc: null,
+      completedAtUtc: null,
+    });
+
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Mark Completed');
+    expect(element.textContent).toContain('Free cancellation up to 48h before check-in; 1-night fee afterwards');
+
+    component.markCompleted();
+
+    const completeReq = httpMock.expectOne('/api/bookings/booking-1/complete');
+    expect(completeReq.request.method).toBe('POST');
+    expect(completeReq.request.body).toEqual({});
+    completeReq.flush({
+      id: 'booking-1',
+      hotelId: 'h-1',
+      hotelName: 'Alexandria Corniche Grand',
+      roomTypeId: 'rt-1',
+      roomTypeName: 'Suite',
+      guestName: 'Amira Hassan',
+      guestEmail: 'amira@example.com',
+      checkIn: '2027-02-01',
+      checkOut: '2027-02-04',
+      nights: 3,
+      guests: 2,
+      totalPrice: 660,
+      currency: 'USD',
+      status: 'Completed',
+      createdAtUtc: '2027-01-10T10:00:00Z',
+      confirmedAtUtc: '2027-01-10T10:00:00Z',
+      cancelledAtUtc: null,
+      completedAtUtc: '2027-02-04T12:00:00Z',
+    });
+
+    fixture.detectChanges();
+    expect(component.booking()?.status).toBe('Completed');
+    expect(component.completeSuccess()).toBe(true);
+    expect(element.textContent).toContain('Completed');
+    expect(element.textContent).toContain('This stay has been completed.');
+  });
+
+  it('displays free cancellation and charged cancellation fee correctly for Cancelled bookings', async () => {
+    const fixture = TestBed.createComponent(BookingPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/bookings/booking-1').flush({
+      id: 'booking-1',
+      hotelId: 'h-1',
+      hotelName: 'Nile Palace',
+      roomTypeId: 'rt-1',
+      roomTypeName: 'Double',
+      guestName: 'Nour Adel',
+      guestEmail: 'nour@example.com',
+      checkIn: '2027-02-01',
+      checkOut: '2027-02-04',
+      nights: 3,
+      guests: 2,
+      totalPrice: 450,
+      currency: 'USD',
+      cancellationFee: 0,
+      status: 'Cancelled',
+      createdAtUtc: '2027-01-10T10:00:00Z',
+      cancelledAtUtc: '2027-01-11T10:00:00Z',
+    });
+
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Free cancellation ($0.00)');
+
+    paramMap$.next(convertToParamMap({ id: 'booking-fee' }));
+    httpMock.expectOne('/api/bookings/booking-fee').flush({
+      id: 'booking-fee',
+      hotelId: 'h-1',
+      hotelName: 'Nile Palace',
+      roomTypeId: 'rt-1',
+      roomTypeName: 'Double',
+      guestName: 'Nour Adel',
+      guestEmail: 'nour@example.com',
+      checkIn: '2027-02-01',
+      checkOut: '2027-02-04',
+      nights: 3,
+      guests: 2,
+      totalPrice: 450,
+      currency: 'USD',
+      cancellationFee: 150,
+      status: 'Cancelled',
+      createdAtUtc: '2027-01-10T10:00:00Z',
+      cancelledAtUtc: '2027-01-31T20:00:00Z',
+    });
+
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(element.textContent).toContain('$150.00');
+    expect(component.statusBadgeClass('Pending')).toBe('badge-warm');
+    expect(component.statusBadgeClass('Confirmed')).toBe('badge-teal');
+    expect(component.statusBadgeClass('Completed')).toBe('badge-completed');
+    expect(component.statusBadgeClass('Cancelled')).toBe('badge-danger');
+  });
 });

@@ -1,7 +1,7 @@
 using BookingHub.Api.Extensions;
-using BookingHub.Application.Common;
 using BookingHub.Application.Dtos;
 using BookingHub.Application.Services;
+using BookingHub.Domain.Primitives;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BookingHub.Api.Controllers;
@@ -44,6 +44,16 @@ public class BookingsController(IBookingService bookingService) : ControllerBase
     public async Task<ActionResult<BookingResponse>> Cancel(Guid id, CancellationToken cancellationToken)
     {
         Result<BookingResponse> result = await bookingService.CancelAsync(id, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
+    }
+
+    [HttpPost("{id:guid}/complete")]
+    [ProducesResponseType<BookingResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<BookingResponse>> Complete(Guid id, CancellationToken cancellationToken)
+    {
+        Result<BookingResponse> result = await bookingService.CompleteAsync(id, cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
     }
 }

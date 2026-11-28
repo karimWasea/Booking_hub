@@ -3,7 +3,8 @@ namespace BookingHub.Application.Abstractions.Persistence;
 public enum PersistenceConflictKind
 {
     UniqueViolation,
-    ForeignKeyViolation
+    ForeignKeyViolation,
+    ConcurrencyConflict
 }
 
 public sealed class PersistenceConflictException(

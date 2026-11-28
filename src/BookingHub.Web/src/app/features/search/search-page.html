@@ -4,7 +4,8 @@
       <span class="eyebrow">Instant Room Availability</span>
       <h1>Find and reserve curated hotels across Egypt</h1>
       <p>
-        Live inventory backed by pessimistic database locking so the last suite is never double-booked.
+        Live room inventory backed by optimistic concurrency (<code>xmin</code>) with dynamic +20%
+        Fri/Sat weekend pricing so the last suite is never double-booked.
       </p>
     </div>
 
@@ -100,6 +101,9 @@
         Showing {{ items().length }} of {{ totalCount() }} hotel(s)
         @if (activeNights() > 0) {
           · {{ activeNights() }} night(s)
+          @if (activeWeekendNights() > 0) {
+            · includes {{ activeWeekendNights() }} weekend night(s) (+20%)
+          }
         } @else {
           · Capacity view (pick dates to lock live stay pricing)
         }
@@ -139,7 +143,10 @@
               @if (hotel.roomTypes.length > 0) {
                 <span class="from-label">From</span>
                 <strong class="from-price">
-                  {{ hotel.roomTypes[0].pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}
+                  {{
+                    hotel.roomTypes[0].pricePerNight
+                      | currency: (hotel.roomTypes[0].currency || 'USD') : 'symbol' : '1.0-2'
+                  }}
                 </strong>
                 <span class="per-night">/ night</span>
               }
@@ -164,11 +171,16 @@
                 <div class="room-pricing-cta">
                   <div class="room-price-block">
                     <span class="nightly">
-                      {{ room.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }} / night
+                      {{
+                        room.pricePerNight
+                          | currency: (room.currency || 'USD') : 'symbol' : '1.0-2'
+                      }} / night
                     </span>
                     @if (room.totalPrice !== null) {
                       <strong class="stay-total">
-                        {{ room.totalPrice | currency: 'USD' : 'symbol' : '1.0-2' }} total
+                        {{
+                          room.totalPrice | currency: (room.currency || 'USD') : 'symbol' : '1.0-2'
+                        }} total
                       </strong>
                     }
                   </div>
@@ -226,7 +238,7 @@
     >
       @if (confirmedBooking(); as booking) {
         <div class="confirmed-panel">
-          <span class="badge badge-teal">Booking Confirmed</span>
+          <span class="badge badge-teal">Booking {{ booking.status }}</span>
           <h2 id="booking-modal-title">Your stay at {{ booking.hotelName }} is reserved</h2>
           <p class="confirmed-id">
             Confirmation ID: <code>{{ booking.id }}</code>
@@ -248,7 +260,12 @@
             <div>
               <dt>Total Paid</dt>
               <dd>
-                <strong>{{ booking.totalPrice | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+                <strong>
+                  {{
+                    booking.totalPrice
+                      | currency: (booking.currency || 'USD') : 'symbol' : '1.2-2'
+                  }}
+                </strong>
               </dd>
             </div>
           </dl>
@@ -258,7 +275,7 @@
               Continue Browsing
             </button>
             <a class="btn btn-primary" [routerLink]="['/bookings', booking.id]">
-              View or Cancel Booking →
+              View or Manage Booking →
             </a>
           </div>
         </div>
@@ -269,7 +286,10 @@
             <h2 id="booking-modal-title">Reserve {{ selection.roomType.name }}</h2>
             <p class="modal-subtitle">
               {{ selection.hotel.name }} · Up to {{ selection.roomType.capacity }} guests ·
-              {{ selection.roomType.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}/night
+              {{
+                selection.roomType.pricePerNight
+                  | currency: (selection.roomType.currency || 'USD') : 'symbol' : '1.0-2'
+              }}/night
             </p>
           </div>
           <button
@@ -360,11 +380,26 @@
 
           <div class="quote-box">
             @if (modalNights() > 0) {
-              <span>
-                {{ modalNights() }} night(s) ×
-                {{ selection.roomType.pricePerNight | currency: 'USD' : 'symbol' : '1.0-2' }}
-              </span>
-              <strong>{{ estimatedTotalPrice() | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+              <div class="quote-breakdown">
+                <span>
+                  {{ modalNights() }} night(s) ×
+                  {{
+                    selection.roomType.pricePerNight
+                      | currency: (selection.roomType.currency || 'USD') : 'symbol' : '1.0-2'
+                  }}
+                </span>
+                @if (modalWeekendNights() > 0) {
+                  <span class="quote-weekend-note">
+                    Includes +20% Fri/Sat weekend rate ({{ modalWeekendNights() }} weekend night(s))
+                  </span>
+                }
+              </div>
+              <strong>
+                {{
+                  estimatedTotalPrice()
+                    | currency: (selection.roomType.currency || 'USD') : 'symbol' : '1.2-2'
+                }}
+              </strong>
             } @else {
               <span class="field-error">Check-out must be after check-in to calculate total.</span>
             }

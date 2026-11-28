@@ -10,33 +10,29 @@ public sealed record CreateRoomTypeRequest
     public int Count { get; init; }
 }
 
+public sealed record ChangeRoomTypePriceRequest
+{
+    public decimal PricePerNight { get; init; }
+}
+
 public sealed record RoomTypeResponse(
     Guid Id,
     Guid HotelId,
     string Name,
     int Capacity,
     decimal PricePerNight,
-    int Count);
+    int Count,
+    string Currency = "USD");
 
 public static class RoomTypeMappings
 {
     public static RoomTypeResponse ToResponse(this RoomType roomType) =>
         new(
-            roomType.Id,
-            roomType.HotelId,
+            roomType.Id.Value,
+            roomType.HotelId.Value,
             roomType.Name,
             roomType.Capacity,
-            roomType.PricePerNight,
-            roomType.Count);
-
-    public static RoomType ToEntity(this CreateRoomTypeRequest request, Guid hotelId) =>
-        new()
-        {
-            Id = Guid.CreateVersion7(),
-            HotelId = hotelId,
-            Name = request.Name.Trim(),
-            Capacity = request.Capacity,
-            PricePerNight = request.PricePerNight,
-            Count = request.Count
-        };
+            roomType.PricePerNight.Amount,
+            roomType.Count,
+            roomType.PricePerNight.Currency);
 }

@@ -6,8 +6,21 @@ A hotel booking backend built progressively from a simple CRUD API (**V1**) thro
 
 - [docs/ROADMAP.md](docs/ROADMAP.md) – the full 10-version, 100-task learning roadmap
 - [docs/learning-notes.md](docs/learning-notes.md) – version-by-version notes
+- [docs/ddd/glossary.md](docs/ddd/glossary.md) – ubiquitous language glossary (36 terms)
+- [docs/ddd/event-storming.md](docs/ddd/event-storming.md) – event storming board & bounded context map
 - [docs/repository-and-unit-of-work.md](docs/repository-and-unit-of-work.md) – why (and when) to put repositories on top of EF Core
 - [docs/ci.md](docs/ci.md) – CI workflow and branch-protection setup
+
+## V3 – Tactical Domain-Driven Design (Tasks T21–T30)
+
+V3 evolves BookingHub from an anemic CRUD model into a **rich domain model** that protects its own invariants, adds per-date inventory with PostgreSQL optimistic concurrency, and packages both the .NET 10 API and Angular 22 SPA for one-click Railway deployment:
+
+- **Ubiquitous Language & Event Storming (T21):** `docs/ddd/glossary.md` and `docs/ddd/event-storming.md` with bounded contexts (`Catalog`, `Booking`, `Search`, `Identity`, `Notifications`).
+- **Value Objects & Strongly Typed IDs (T22–T23):** immutable `Money`, `DateRange`, `Address`, `Email` plus `readonly record struct` IDs (`HotelId`, `RoomTypeId`, `BookingId`, `RoomInventoryId`).
+- **Rich Aggregates & State Machine (T24–T25):** encapsulated `Hotel` (`Create`, `Rename`, `UpdateDetails`, `AddRoomType`, `ChangeRoomTypePrice`) and `Booking` (`Pending → Confirmed → Cancelled | Completed`, computing total price inside the aggregate).
+- **Domain Policies (T26):** `WeekendPricingPolicy` (+20% on Friday/Saturday nights) and `StandardCancellationPolicy` (free until 48h before check-in, 1-night fee inside 48h, closed after cutoff).
+- **Domain Events & Result Pattern (T27–T28):** events dispatched after `SaveChanges`/`Commit` (`BookingCreated`, `BookingConfirmed`, `BookingCancelled`, `BookingCompleted`, `HotelCreated`), and unified `BookingHub.Domain.Primitives.Result<T>` / `Error` mapped directly to RFC 7807 `ProblemDetails` with `errorCode`.
+- **EF Core DDD Mapping & `RoomInventory` Optimistic Concurrency (T29–T30):** Fluent API configurations with `OwnsOne`, typed ID value converters, backing fields, and `room_inventories` using PostgreSQL `xmin` (`IsRowVersion()`) so 20 parallel bookings for the last room yield exactly 1 success (`201`) and 19 conflicts (`409`).
 
 ## V2 – Clean Architecture + Docker + Tests + CI (Tasks T11–T20)
 
@@ -147,7 +160,13 @@ npm test -- --watch=false
 |---|---|---|
 | `ConnectionStrings:DefaultConnection` | – (required) | PostgreSQL connection string. Use user-secrets or env vars. |
 | `Booking:MaxNights` | `30` | Maximum nights per booking (validated `1–365` on startup). |
+| `Booking:FreeCancellationHours` | `48` | Hours before check-in day start when cancellation switches from free to a 1-night fee. |
 | `Booking:CancellationHours` | `24` (base/Production), `0` (Development) | Hours before the end of the check-in day when cancellation closes. `0` preserves V1 behaviour. |
+| `Database:AutoMigrate` | `true` (Dev/Prod), `false` (Testing) | Applies pending EF Core migrations on startup. |
+| `Database:Seed` | `true` (Dev/Prod), `false` (Testing) | Seeds 10 Egyptian hotels when the `hotels` table is empty. |
+| `OpenApi:Enabled` | `true` (Dev/Prod) | Exposes `/openapi/v1.json` and Scalar UI at `/scalar/v1`. |
+| `DATABASE_URL` | – (optional fallback) | PostgreSQL URI (`postgresql://...`) automatically parsed on platforms like Railway. |
+| `PORT` | `8080` | Automatically bound (`http://0.0.0.0:$PORT`) on Railway when `ASPNETCORE_URLS` is not set. |
 | `HttpsRedirection:Enabled` | `false` | Enables ASP.NET Core HTTPS redirection in Production (keep `false` when TLS terminates at a reverse proxy). |
 | `Cors:AllowedOrigins` | `http://localhost:4200`, `https://localhost:4200` | Allowed frontend origins. |
 
@@ -188,12 +207,24 @@ ready for any container log collector.
 | `DELETE` | `/hotels/{id}` | Delete a hotel (cascades room types if no bookings exist) | `204`, `404`, `409` |
 | `GET` | `/hotels/{id}/room-types` | List room types for a hotel | `200`, `404` |
 | `POST` | `/hotels/{id}/room-types` | Add a room type to a hotel | `201` (`Location`), `400`, `404`, `409` |
+| `PATCH` | `/hotels/{id}/room-types/{roomTypeId}/price` | Update a room type's nightly price | `200`, `400`, `404` |
 | `GET` | `/hotels/search` | Search available hotels by `city`, `checkIn`, `checkOut`, `guests`, `page`, `pageSize` | `200`, `400` |
-| `POST` | `/bookings` | Reserve a room type (`totalPrice = nights × pricePerNight`) | `201` (`Location`), `400`, `404`, `409` |
+| `POST` | `/bookings` | Reserve a room type (`WeekendPricingPolicy`: +20% Fri/Sat) with `RoomInventory` `xmin` concurrency | `201` (`Location`), `400`, `404`, `409` |
 | `GET` | `/bookings/{id}` | Get booking details | `200`, `404` |
-| `POST` | `/bookings/{id}/cancel` | Cancel a confirmed booking before the cancellation deadline | `200`, `404`, `409` |
+| `POST` | `/bookings/{id}/cancel` | Cancel a booking (free > 48h, 1-night fee inside 48h, closed after cutoff) | `200`, `404`, `409` |
+| `POST` | `/bookings/{id}/complete` | Mark a confirmed booking as completed | `200`, `404`, `409` |
 | `GET` | `/health/live` | Liveness probe | `200` |
 | `GET` | `/health/ready` | Readiness probe (PostgreSQL) | `200`, `503` |
+
+## Deploy on Railway
+
+`railway.json` and the 3-stage `Dockerfile` package the .NET 10 API together with the Angular 22 SPA (`wwwroot`), binding Railway's `PORT`, parsing `DATABASE_URL` automatically, running EF Core migrations and seed data on startup, and exposing:
+
+- **Angular UI:** `/` (`/bookings`, `/admin`)
+- **Scalar OpenAPI UI:** `/scalar/v1`
+- **Health Checks:** `/health/live` and `/health/ready`
+
+Add a **PostgreSQL** service in your Railway project and link `DATABASE_URL=${{Postgres.DATABASE_URL}}` to the BookingHub web service.
 
 ## Docker Image
 
