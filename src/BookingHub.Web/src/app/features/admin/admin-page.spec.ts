@@ -90,4 +90,49 @@ describe('AdminPage', () => {
     expect(component.hotelActionError()?.detail).toContain('existing bookings');
     expect(component.hotels()).toHaveLength(1);
   });
+
+  it('cancels stale room-types requests when switching hotels quickly', () => {
+    const fixture = TestBed.createComponent(AdminPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const hotels = [
+      {
+        id: 'hotel-1',
+        name: 'Hotel A',
+        city: 'Cairo',
+        address: '1 A St',
+        stars: 4,
+        description: null,
+      },
+      {
+        id: 'hotel-2',
+        name: 'Hotel B',
+        city: 'Alexandria',
+        address: '2 B St',
+        stars: 5,
+        description: null,
+      },
+    ];
+    httpMock.expectOne('/api/hotels').flush(hotels);
+
+    const firstRoomTypesReq = httpMock.expectOne('/api/hotels/hotel-1/room-types');
+    component.selectHotel(hotels[1]);
+    expect(firstRoomTypesReq.cancelled).toBe(true);
+
+    const secondRoomTypesReq = httpMock.expectOne('/api/hotels/hotel-2/room-types');
+    secondRoomTypesReq.flush([
+      {
+        id: 'rt-b',
+        hotelId: 'hotel-2',
+        name: 'Sea Suite',
+        capacity: 4,
+        pricePerNight: 300,
+        count: 3,
+      },
+    ]);
+
+    expect(component.selectedHotelId()).toBe('hotel-2');
+    expect(component.roomTypes().map((rt) => rt.name)).toEqual(['Sea Suite']);
+  });
 });

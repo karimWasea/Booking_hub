@@ -50,29 +50,34 @@ public static class BookingPolicy
     }
 
     /// <summary>
-    /// Cancellation closes <paramref name="cancellationHours"/> hours before the
-    /// end of the check-in day. With 0 the whole check-in day is still cancellable,
-    /// which preserves the V1 rule; with 24 the window closes at the start of the
-    /// check-in day.
+    /// Returns the UTC instant at which the cancellation window closes:
+    /// <paramref name="cancellationHours"/> hours before the end of the check-in day.
+    /// With 0 the whole check-in day is still cancellable (V1 rule); with 24 the
+    /// window closes at 00:00 UTC on the check-in day.
     /// </summary>
-    public static CancellationFailure GetCancellationFailure(
-        BookingStatus status,
-        DateOnly checkIn,
-        DateTimeOffset now,
-        int cancellationHours)
+    public static DateTimeOffset GetCancellationDeadline(DateOnly checkIn, int cancellationHours)
     {
         if (cancellationHours < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(cancellationHours));
         }
 
+        DateTimeOffset checkInDayStart = new(checkIn.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        return checkInDayStart.AddDays(1).AddHours(-cancellationHours);
+    }
+
+    public static CancellationFailure GetCancellationFailure(
+        BookingStatus status,
+        DateOnly checkIn,
+        DateTimeOffset now,
+        int cancellationHours)
+    {
+        DateTimeOffset deadline = GetCancellationDeadline(checkIn, cancellationHours);
+
         if (status == BookingStatus.Cancelled)
         {
             return CancellationFailure.AlreadyCancelled;
         }
-
-        DateTimeOffset checkInDayStart = new(checkIn.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        DateTimeOffset deadline = checkInDayStart.AddDays(1).AddHours(-cancellationHours);
 
         return now >= deadline
             ? CancellationFailure.CancellationWindowClosed

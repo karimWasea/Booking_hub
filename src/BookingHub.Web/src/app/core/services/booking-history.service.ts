@@ -38,12 +38,6 @@ export class BookingHistoryService {
     this.save(next);
   }
 
-  remove(id: string): void {
-    const next = this.recent().filter((item) => item.id !== id);
-    this.recent.set(next);
-    this.save(next);
-  }
-
   private loadInitial(): RecentBookingSummary[] {
     try {
       if (typeof localStorage === 'undefined') {

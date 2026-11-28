@@ -29,7 +29,7 @@ export function parseApiError(error: unknown, fallbackTitle = 'Request failed'):
 
   if (error.status === 0) {
     const detail =
-      'Unable to reach BookingHub API. Confirm the backend server is running on port 5241.';
+      'Unable to reach BookingHub API. Confirm the backend server is running (port 5241 locally or 8081 with Docker Compose).';
     return {
       status: 0,
       title: 'Connection unavailable',

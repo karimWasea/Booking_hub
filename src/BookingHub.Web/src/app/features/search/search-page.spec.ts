@@ -106,4 +106,105 @@ describe('SearchPage', () => {
     expect(component.confirmedBooking()?.id).toBe('booking-123');
     expect(component.items()[0].roomTypes[0].availableCount).toBe(3);
   });
+
+  it('cancels stale search requests when switching cities and enforces room capacity in booking modal', () => {
+    const fixture = TestBed.createComponent(SearchPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const firstReq = httpMock.expectOne((r) => r.url === '/api/hotels/search');
+    component.selectCity('Cairo');
+    expect(firstReq.cancelled).toBe(true);
+
+    const secondReq = httpMock.expectOne(
+      (r) => r.url === '/api/hotels/search' && r.params.get('city') === 'Cairo',
+    );
+    secondReq.flush({
+      items: [
+        {
+          id: 'hotel-1',
+          name: 'Cairo Stay',
+          city: 'Cairo',
+          address: '1 Nile Rd',
+          stars: 4,
+          description: null,
+          roomTypes: [
+            {
+              id: 'rt-single',
+              name: 'Single',
+              capacity: 1,
+              pricePerNight: 90,
+              availableCount: 2,
+              totalPrice: 270,
+            },
+          ],
+        },
+      ],
+      page: 1,
+      pageSize: 5,
+      totalCount: 1,
+      totalPages: 1,
+    });
+
+    const hotel = component.items()[0];
+    component.openBookingModal(hotel, hotel.roomTypes[0]);
+    component.bookingForm.patchValue({
+      guestName: 'Karim Naser',
+      guestEmail: 'karim@example.com',
+      guests: 2,
+    });
+
+    expect(component.bookingForm.controls.guests.invalid).toBe(true);
+    component.submitBooking();
+    httpMock.expectNone('/api/bookings');
+  });
+
+  it('cancels an in-flight booking request if the modal is closed', () => {
+    const fixture = TestBed.createComponent(SearchPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    httpMock.expectOne((r) => r.url === '/api/hotels/search').flush({
+      items: [
+        {
+          id: 'hotel-1',
+          name: 'Nile Horizon Hotel',
+          city: 'Cairo',
+          address: '10 Corniche St',
+          stars: 5,
+          description: null,
+          roomTypes: [
+            {
+              id: 'rt-double',
+              name: 'Double',
+              capacity: 2,
+              pricePerNight: 150,
+              availableCount: 2,
+              totalPrice: 450,
+            },
+          ],
+        },
+      ],
+      page: 1,
+      pageSize: 5,
+      totalCount: 1,
+      totalPages: 1,
+    });
+
+    const hotel = component.items()[0];
+    component.openBookingModal(hotel, hotel.roomTypes[0]);
+    component.bookingForm.patchValue({
+      guestName: 'Karim Naser',
+      guestEmail: 'karim@example.com',
+      checkIn: '2027-01-10',
+      checkOut: '2027-01-13',
+      guests: 2,
+    });
+    component.submitBooking();
+
+    const createReq = httpMock.expectOne('/api/bookings');
+    component.closeBookingModal();
+    expect(createReq.cancelled).toBe(true);
+    expect(component.selectedRoom()).toBeNull();
+  });
 });

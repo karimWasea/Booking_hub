@@ -1,18 +1,29 @@
 import { CurrencyPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { EMPTY, Subject, Subscription, catchError, switchMap } from 'rxjs';
 import { parseApiError } from '../../core/http/api-error';
 import {
   AvailableRoomTypeResponse,
+  BookingResponse,
   HotelSearchItemResponse,
   ParsedApiError,
-  BookingResponse,
 } from '../../core/models/bookinghub.models';
 import { BookingHistoryService } from '../../core/services/booking-history.service';
 import { BookingsApiService } from '../../core/services/bookings-api.service';
 import { HotelsApiService } from '../../core/services/hotels-api.service';
 import { addDaysIso, calculateNights, todayUtcIso } from '../../core/utils/date.utils';
+import { nonBlankValidator } from '../../core/utils/form.validators';
 import { ErrorBannerComponent } from '../../shared/components/error-banner.component';
 import { StarRatingComponent } from '../../shared/components/star-rating.component';
 
@@ -37,9 +48,13 @@ interface SelectedRoomContext {
 })
 export class SearchPage implements OnInit {
   private readonly fb = inject(FormBuilder);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly hotelsApi = inject(HotelsApiService);
   private readonly bookingsApi = inject(BookingsApiService);
   private readonly bookingHistory = inject(BookingHistoryService);
+
+  private readonly searchTrigger$ = new Subject<number>();
+  private bookingSubmitSub: Subscription | null = null;
 
   readonly quickCities = ['', 'Cairo', 'Alexandria', 'Sharm El Sheikh'] as const;
   readonly todayIso = todayUtcIso();
@@ -53,8 +68,8 @@ export class SearchPage implements OnInit {
   });
 
   readonly bookingForm = this.fb.nonNullable.group({
-    guestName: ['', [Validators.required, Validators.maxLength(200)]],
-    guestEmail: ['', [Validators.required, Validators.email, Validators.maxLength(254)]],
+    guestName: ['', [nonBlankValidator, Validators.maxLength(200)]],
+    guestEmail: ['', [nonBlankValidator, Validators.email, Validators.maxLength(254)]],
     checkIn: [addDaysIso(this.todayIso, 1), [Validators.required]],
     checkOut: [addDaysIso(this.todayIso, 4), [Validators.required]],
     guests: [2, [Validators.required, Validators.min(1), Validators.max(20)]],
@@ -77,10 +92,25 @@ export class SearchPage implements OnInit {
     checkIn: addDaysIso(this.todayIso, 1),
     checkOut: addDaysIso(this.todayIso, 4),
   });
+  private readonly searchCheckInSignal = signal(addDaysIso(this.todayIso, 1));
+  private readonly searchDatesSignal = signal<{ checkIn: string; checkOut: string }>({
+    checkIn: addDaysIso(this.todayIso, 1),
+    checkOut: addDaysIso(this.todayIso, 4),
+  });
 
   readonly activeNights = computed(() => {
     const { checkIn, checkOut } = this.searchDatesSignal();
     return calculateNights(checkIn, checkOut);
+  });
+
+  readonly minSearchCheckOut = computed(() => {
+    const checkIn = this.searchCheckInSignal().trim();
+    return checkIn ? addDaysIso(checkIn, 1) : this.todayIso;
+  });
+
+  readonly minModalCheckOut = computed(() => {
+    const checkIn = this.modalDates().checkIn.trim();
+    return checkIn ? addDaysIso(checkIn, 1) : this.todayIso;
   });
 
   readonly modalNights = computed(() => {
@@ -97,18 +127,75 @@ export class SearchPage implements OnInit {
     return nights * selected.roomType.pricePerNight;
   });
 
-  private readonly searchDatesSignal = signal<{ checkIn: string; checkOut: string }>({
-    checkIn: addDaysIso(this.todayIso, 1),
-    checkOut: addDaysIso(this.todayIso, 4),
-  });
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.bookingSubmitSub?.unsubscribe();
+    });
+
+    this.searchForm.controls.checkIn.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe((checkIn) => {
+        this.searchCheckInSignal.set(checkIn);
+      });
+
+    this.bookingForm.controls.checkIn.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe((checkIn) => {
+        this.modalDates.update((prev) => ({ ...prev, checkIn }));
+      });
+
+    this.bookingForm.controls.checkOut.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe((checkOut) => {
+        this.modalDates.update((prev) => ({ ...prev, checkOut }));
+      });
+
+    this.searchTrigger$
+      .pipe(
+        switchMap((targetPage) => {
+          const raw = this.searchForm.getRawValue();
+          const checkIn = raw.checkIn.trim();
+          const checkOut = raw.checkOut.trim();
+          const guestsRaw = raw.guests as number | string | null | undefined;
+          const guests =
+            guestsRaw !== null && guestsRaw !== undefined && String(guestsRaw).trim() !== ''
+              ? Number(guestsRaw)
+              : undefined;
+
+          this.loading.set(true);
+          this.searchError.set(null);
+          this.searchDatesSignal.set({ checkIn, checkOut });
+
+          return this.hotelsApi
+            .search({
+              city: raw.city.trim() || undefined,
+              checkIn: checkIn || undefined,
+              checkOut: checkOut || undefined,
+              guests,
+              page: targetPage,
+              pageSize: Number(raw.pageSize) || 5,
+            })
+            .pipe(
+              catchError((err) => {
+                this.loading.set(false);
+                this.searchError.set(parseApiError(err, 'Hotel search failed'));
+                return EMPTY;
+              }),
+            );
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((res) => {
+        this.items.set(res.items);
+        this.page.set(res.page);
+        this.pageSize.set(res.pageSize);
+        this.totalCount.set(res.totalCount);
+        this.totalPages.set(res.totalPages);
+        this.loading.set(false);
+      });
+  }
 
   ngOnInit(): void {
-    this.bookingForm.controls.checkIn.valueChanges.subscribe((checkIn) => {
-      this.modalDates.update((prev) => ({ ...prev, checkIn }));
-    });
-    this.bookingForm.controls.checkOut.valueChanges.subscribe((checkOut) => {
-      this.modalDates.update((prev) => ({ ...prev, checkOut }));
-    });
     this.runSearch(1);
   }
 
@@ -132,6 +219,11 @@ export class SearchPage implements OnInit {
   }
 
   onSearchSubmit(): void {
+    if (this.searchForm.invalid) {
+      this.searchForm.markAllAsTouched();
+      return;
+    }
+
     this.activeCityChip.set(this.searchForm.controls.city.value.trim());
     this.runSearch(1);
   }
@@ -144,6 +236,9 @@ export class SearchPage implements OnInit {
   }
 
   openBookingModal(hotel: HotelSearchItemResponse, roomType: AvailableRoomTypeResponse): void {
+    this.bookingSubmitSub?.unsubscribe();
+    this.bookingSubmitSub = null;
+
     const raw = this.searchForm.getRawValue();
     const fallbackCheckIn = addDaysIso(this.todayIso, 1);
     const fallbackCheckOut = addDaysIso(this.todayIso, 4);
@@ -154,7 +249,13 @@ export class SearchPage implements OnInit {
     this.selectedRoom.set({ hotel, roomType });
     this.confirmedBooking.set(null);
     this.bookingError.set(null);
+    this.bookingSubmitting.set(false);
 
+    this.bookingForm.controls.guests.setValidators([
+      Validators.required,
+      Validators.min(1),
+      Validators.max(roomType.capacity),
+    ]);
     this.bookingForm.reset({
       guestName: '',
       guestEmail: '',
@@ -162,10 +263,13 @@ export class SearchPage implements OnInit {
       checkOut,
       guests,
     });
+    this.bookingForm.controls.guests.updateValueAndValidity({ emitEvent: false });
     this.modalDates.set({ checkIn, checkOut });
   }
 
   closeBookingModal(): void {
+    this.bookingSubmitSub?.unsubscribe();
+    this.bookingSubmitSub = null;
     this.selectedRoom.set(null);
     this.confirmedBooking.set(null);
     this.bookingError.set(null);
@@ -174,7 +278,7 @@ export class SearchPage implements OnInit {
 
   submitBooking(): void {
     const context = this.selectedRoom();
-    if (!context) {
+    if (!context || this.bookingSubmitting()) {
       return;
     }
 
@@ -187,7 +291,8 @@ export class SearchPage implements OnInit {
     this.bookingSubmitting.set(true);
     this.bookingError.set(null);
 
-    this.bookingsApi
+    this.bookingSubmitSub?.unsubscribe();
+    this.bookingSubmitSub = this.bookingsApi
       .create({
         roomTypeId: context.roomType.id,
         guestName: raw.guestName.trim(),
@@ -198,16 +303,31 @@ export class SearchPage implements OnInit {
       })
       .subscribe({
         next: (booking) => {
+          this.bookingSubmitSub = null;
           this.bookingSubmitting.set(false);
           this.confirmedBooking.set(booking);
           this.bookingHistory.record(booking);
           this.runSearch(this.page());
         },
         error: (err) => {
+          this.bookingSubmitSub = null;
           this.bookingSubmitting.set(false);
           this.bookingError.set(parseApiError(err, 'Unable to complete booking'));
         },
       });
+  }
+
+  getSearchFieldError(fieldName: string): string | null {
+    const control = this.searchForm.get(fieldName);
+    if (control && control.touched && control.invalid) {
+      if (control.hasError('min')) {
+        return 'Must be at least 1.';
+      }
+      if (control.hasError('max')) {
+        return 'Cannot exceed 20.';
+      }
+    }
+    return null;
   }
 
   getModalFieldError(fieldName: string): string | null {
@@ -225,6 +345,9 @@ export class SearchPage implements OnInit {
       if (control.hasError('max')) {
         return 'Value exceeds the allowed maximum.';
       }
+      if (control.hasError('maxlength')) {
+        return 'Exceeds maximum allowed length.';
+      }
     }
 
     const serverErrors = this.bookingError()?.fieldErrors[fieldName];
@@ -232,36 +355,6 @@ export class SearchPage implements OnInit {
   }
 
   private runSearch(targetPage: number): void {
-    const raw = this.searchForm.getRawValue();
-    const checkIn = raw.checkIn.trim();
-    const checkOut = raw.checkOut.trim();
-
-    this.loading.set(true);
-    this.searchError.set(null);
-    this.searchDatesSignal.set({ checkIn, checkOut });
-
-    this.hotelsApi
-      .search({
-        city: raw.city.trim() || undefined,
-        checkIn: checkIn || undefined,
-        checkOut: checkOut || undefined,
-        guests: raw.guests ? Number(raw.guests) : undefined,
-        page: targetPage,
-        pageSize: Number(raw.pageSize) || 5,
-      })
-      .subscribe({
-        next: (res) => {
-          this.items.set(res.items);
-          this.page.set(res.page);
-          this.pageSize.set(res.pageSize);
-          this.totalCount.set(res.totalCount);
-          this.totalPages.set(res.totalPages);
-          this.loading.set(false);
-        },
-        error: (err) => {
-          this.loading.set(false);
-          this.searchError.set(parseApiError(err, 'Hotel search failed'));
-        },
-      });
+    this.searchTrigger$.next(targetPage);
   }
 }

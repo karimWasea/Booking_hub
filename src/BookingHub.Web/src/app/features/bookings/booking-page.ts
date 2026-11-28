@@ -1,12 +1,14 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { EMPTY, Subject, catchError, map, merge, switchMap } from 'rxjs';
 import { parseApiError } from '../../core/http/api-error';
 import { BookingResponse, ParsedApiError } from '../../core/models/bookinghub.models';
 import { BookingHistoryService } from '../../core/services/booking-history.service';
 import { BookingsApiService } from '../../core/services/bookings-api.service';
+import { nonBlankValidator } from '../../core/utils/form.validators';
 import { ErrorBannerComponent } from '../../shared/components/error-banner.component';
 
 @Component({
@@ -19,13 +21,17 @@ import { ErrorBannerComponent } from '../../shared/components/error-banner.compo
 })
 export class BookingPage {
   private readonly fb = inject(FormBuilder);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly bookingsApi = inject(BookingsApiService);
   protected readonly bookingHistory = inject(BookingHistoryService);
 
+  private readonly reloadTrigger$ = new Subject<string>();
+  private copyTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
   readonly lookupForm = this.fb.nonNullable.group({
-    bookingId: ['', [Validators.required]],
+    bookingId: ['', [nonBlankValidator]],
   });
 
   readonly booking = signal<BookingResponse | null>(null);
@@ -37,18 +43,49 @@ export class BookingPage {
   readonly cancelSuccess = signal(false);
 
   constructor() {
-    this.route.paramMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const id = params.get('id')?.trim() ?? '';
-      if (id) {
-        this.lookupForm.patchValue({ bookingId: id }, { emitEvent: false });
-        this.loadBooking(id);
-      } else {
-        this.booking.set(null);
-        this.apiError.set(null);
-        this.confirmingCancel.set(false);
-        this.cancelSuccess.set(false);
+    this.destroyRef.onDestroy(() => {
+      if (this.copyTimeoutId !== null) {
+        clearTimeout(this.copyTimeoutId);
       }
     });
+
+    merge(
+      this.route.paramMap.pipe(map((params) => params.get('id')?.trim() ?? '')),
+      this.reloadTrigger$,
+    )
+      .pipe(
+        switchMap((id) => {
+          if (!id) {
+            this.booking.set(null);
+            this.loading.set(false);
+            this.apiError.set(null);
+            this.confirmingCancel.set(false);
+            this.cancelSuccess.set(false);
+            return EMPTY;
+          }
+
+          this.lookupForm.patchValue({ bookingId: id }, { emitEvent: false });
+          this.loading.set(true);
+          this.apiError.set(null);
+          this.confirmingCancel.set(false);
+          this.cancelSuccess.set(false);
+
+          return this.bookingsApi.getById(id).pipe(
+            catchError((err) => {
+              this.booking.set(null);
+              this.loading.set(false);
+              this.apiError.set(parseApiError(err, 'Unable to load booking'));
+              return EMPTY;
+            }),
+          );
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((found) => {
+        this.booking.set(found);
+        this.bookingHistory.record(found);
+        this.loading.set(false);
+      });
   }
 
   onLookupSubmit(): void {
@@ -63,7 +100,7 @@ export class BookingPage {
     }
 
     if (this.route.snapshot.paramMap.get('id') === id) {
-      this.loadBooking(id);
+      this.reloadTrigger$.next(id);
     } else {
       void this.router.navigate(['/bookings', id]);
     }
@@ -84,7 +121,7 @@ export class BookingPage {
 
   confirmCancel(): void {
     const current = this.booking();
-    if (!current) {
+    if (!current || this.cancelling()) {
       return;
     }
 
@@ -92,49 +129,38 @@ export class BookingPage {
     this.apiError.set(null);
     this.cancelSuccess.set(false);
 
-    this.bookingsApi.cancel(current.id).subscribe({
-      next: (updated) => {
-        this.cancelling.set(false);
-        this.confirmingCancel.set(false);
-        this.booking.set(updated);
-        this.bookingHistory.record(updated);
-        this.cancelSuccess.set(true);
-      },
-      error: (err) => {
-        this.cancelling.set(false);
-        this.confirmingCancel.set(false);
-        this.apiError.set(parseApiError(err, 'Unable to cancel booking'));
-      },
-    });
+    this.bookingsApi
+      .cancel(current.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updated) => {
+          this.cancelling.set(false);
+          this.confirmingCancel.set(false);
+          this.booking.set(updated);
+          this.bookingHistory.record(updated);
+          this.cancelSuccess.set(true);
+        },
+        error: (err) => {
+          this.cancelling.set(false);
+          this.confirmingCancel.set(false);
+          this.apiError.set(parseApiError(err, 'Unable to cancel booking'));
+        },
+      });
   }
 
   async copyId(id: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(id);
       this.copied.set(true);
-      setTimeout(() => this.copied.set(false), 1800);
+      if (this.copyTimeoutId !== null) {
+        clearTimeout(this.copyTimeoutId);
+      }
+      this.copyTimeoutId = setTimeout(() => {
+        this.copied.set(false);
+        this.copyTimeoutId = null;
+      }, 1800);
     } catch {
       this.copied.set(false);
     }
-  }
-
-  private loadBooking(id: string): void {
-    this.loading.set(true);
-    this.apiError.set(null);
-    this.confirmingCancel.set(false);
-    this.cancelSuccess.set(false);
-
-    this.bookingsApi.getById(id).subscribe({
-      next: (found) => {
-        this.booking.set(found);
-        this.bookingHistory.record(found);
-        this.loading.set(false);
-      },
-      error: (err) => {
-        this.booking.set(null);
-        this.loading.set(false);
-        this.apiError.set(parseApiError(err, 'Unable to load booking'));
-      },
-    });
   }
 }

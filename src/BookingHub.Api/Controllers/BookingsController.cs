@@ -15,8 +15,8 @@ public class BookingsController(IBookingService bookingService) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<BookingResponse>> GetById(Guid id, CancellationToken cancellationToken)
     {
-        BookingResponse? booking = await bookingService.GetByIdAsync(id, cancellationToken);
-        return booking is null ? NotFound() : Ok(booking);
+        Result<BookingResponse> result = await bookingService.GetByIdAsync(id, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
     }
 
     [HttpPost]

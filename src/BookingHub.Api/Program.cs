@@ -77,6 +77,7 @@ app.UseSerilogRequestLogging(options =>
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseCors("Frontend");
 
 if (app.Environment.IsDevelopment())
 {
@@ -93,12 +94,11 @@ if (app.Environment.IsDevelopment())
         options.WithTitle("BookingHub API");
     });
 }
-else if (app.Environment.IsProduction())
+else if (app.Environment.IsProduction() &&
+         builder.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 {
     app.UseHttpsRedirection();
 }
-
-app.UseCors("Frontend");
 
 app.UseAuthorization();
 

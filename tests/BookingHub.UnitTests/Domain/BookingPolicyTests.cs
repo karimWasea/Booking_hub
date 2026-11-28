@@ -158,4 +158,20 @@ public sealed class BookingPolicyTests
                 new DateTimeOffset(2027, 1, 5, 12, 0, 0, TimeSpan.Zero),
                 cancellationHours: -1));
     }
+
+    [Fact]
+    public void GetCancellationDeadline_ReturnsStartOfCheckInDay_WhenHoursAreTwentyFour()
+    {
+        DateTimeOffset deadline = BookingPolicy.GetCancellationDeadline(CheckIn, cancellationHours: 24);
+
+        deadline.ShouldBe(new DateTimeOffset(2027, 1, 10, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void GetCancellationDeadline_ReturnsDayBeforeCheckIn_WhenHoursAreFortyEight()
+    {
+        DateTimeOffset deadline = BookingPolicy.GetCancellationDeadline(CheckIn, cancellationHours: 48);
+
+        deadline.ShouldBe(new DateTimeOffset(2027, 1, 9, 0, 0, 0, TimeSpan.Zero));
+    }
 }

@@ -1,7 +1,9 @@
+using System.Data;
 using BookingHub.Application.Abstractions.Persistence;
 using BookingHub.Domain.Entities;
 using BookingHub.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace BookingHub.Infrastructure.Data.Repositories;
 
@@ -15,6 +17,12 @@ public sealed class HotelRepository(AppDbContext dbContext) : IHotelRepository
 
     public Task<Hotel?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
         dbContext.Hotels.FirstOrDefaultAsync(hotel => hotel.Id == id, cancellationToken);
+
+    public Task<Hotel?> GetByIdForUpdateAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.Hotels
+            .FromSqlInterpolated($"SELECT * FROM hotels WHERE \"Id\" = {id} FOR UPDATE")
+            .OrderBy(hotel => hotel.Id)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public Task<Hotel?> GetByIdNoTrackingAsync(Guid id, CancellationToken cancellationToken) =>
         dbContext.Hotels
@@ -63,6 +71,15 @@ public sealed class HotelRepository(AppDbContext dbContext) : IHotelRepository
         HotelSearchCriteria criteria,
         CancellationToken cancellationToken)
     {
+        bool hasDateRange = criteria.CheckIn.HasValue && criteria.CheckOut.HasValue;
+
+        // Use a RepeatableRead MVCC snapshot so count, page items, and overlapping bookings
+        // observe a consistent point-in-time view under concurrent booking traffic.
+        await using IDbContextTransaction? snapshot =
+            hasDateRange && dbContext.Database.CurrentTransaction is null
+                ? await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+                : null;
+
         IQueryable<Hotel> query = dbContext.Hotels.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(criteria.City))
@@ -71,10 +88,10 @@ public sealed class HotelRepository(AppDbContext dbContext) : IHotelRepository
             query = query.Where(hotel => hotel.City.ToLower().Contains(cityFilter));
         }
 
-        if (criteria.CheckIn.HasValue && criteria.CheckOut.HasValue)
+        if (hasDateRange)
         {
-            DateOnly from = criteria.CheckIn.Value;
-            DateOnly to = criteria.CheckOut.Value;
+            DateOnly from = criteria.CheckIn!.Value;
+            DateOnly to = criteria.CheckOut!.Value;
 
             query = query.Where(hotel => hotel.RoomTypes.Any(roomType =>
                 roomType.Capacity >= criteria.Guests &&
@@ -111,14 +128,13 @@ public sealed class HotelRepository(AppDbContext dbContext) : IHotelRepository
             .Take(criteria.PageSize)
             .Include(hotel => hotel.RoomTypes.Where(
                 roomType => roomType.Capacity >= criteria.Guests && roomType.Count > 0))
-            .AsNoTracking()
             .ToListAsync(cancellationToken);
 
         Dictionary<Guid, IReadOnlyList<DateRange>> bookingsByRoomType = new();
-        if (criteria.CheckIn.HasValue && criteria.CheckOut.HasValue && hotels.Count > 0)
+        if (hasDateRange && hotels.Count > 0)
         {
-            DateOnly from = criteria.CheckIn.Value;
-            DateOnly to = criteria.CheckOut.Value;
+            DateOnly from = criteria.CheckIn!.Value;
+            DateOnly to = criteria.CheckOut!.Value;
             List<Guid> roomTypeIds = hotels
                 .SelectMany(hotel => hotel.RoomTypes.Select(roomType => roomType.Id))
                 .ToList();
@@ -140,6 +156,11 @@ public sealed class HotelRepository(AppDbContext dbContext) : IHotelRepository
                     group => (IReadOnlyList<DateRange>)group
                         .Select(booking => new DateRange(booking.CheckIn, booking.CheckOut))
                         .ToList());
+        }
+
+        if (snapshot is not null)
+        {
+            await snapshot.CommitAsync(cancellationToken);
         }
 
         return new HotelSearchData(hotels, totalCount, bookingsByRoomType);

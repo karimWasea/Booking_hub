@@ -38,23 +38,13 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
         DateOnly checkOut = checkIn.AddDays(3);
 
-        PagedResult<SearchItem> search = await SearchAsync(city, checkIn, checkOut, guests: 2);
-        SearchItem item = search.Items.Single(item => item.Id == hotel.Id);
-        RoomTypeItem foundRoomType = item.RoomTypes.Single(rt => rt.Id == roomType.Id);
+        PagedResponse<HotelSearchItemResponse> search = await SearchAsync(city, checkIn, checkOut, guests: 2);
+        HotelSearchItemResponse item = search.Items.Single(item => item.Id == hotel.Id);
+        AvailableRoomTypeResponse foundRoomType = item.RoomTypes.Single(rt => rt.Id == roomType.Id);
         foundRoomType.AvailableCount.ShouldBe(2);
         foundRoomType.TotalPrice.ShouldBe(450.00m);
 
-        var createBooking = new
-        {
-            roomTypeId = roomType.Id,
-            guestName = "Integration Tester",
-            guestEmail = "tester@example.com",
-            checkIn,
-            checkOut,
-            guests = 2
-        };
-
-        HttpResponseMessage bookingResponse = await _client.PostAsJsonAsync("/bookings", createBooking);
+        HttpResponseMessage bookingResponse = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 2);
         bookingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
 
         BookingResponse booking =
@@ -73,6 +63,115 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
             (await cancelResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
         cancelled.Status.ShouldBe(BookingStatus.Cancelled);
         cancelled.CancelledAtUtc.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task CreateBooking_ConcurrentRequestsForLastRoom_PreventsOverbooking()
+    {
+        string city = $"Concurrent-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 200.00m, count: 1);
+
+        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(15);
+        DateOnly checkOut = checkIn.AddDays(2);
+
+        Task<HttpResponseMessage>[] tasks = Enumerable.Range(0, 4)
+            .Select(_ => PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 2))
+            .ToArray();
+
+        HttpResponseMessage[] responses = await Task.WhenAll(tasks);
+
+        responses.Count(r => r.StatusCode == HttpStatusCode.Created).ShouldBe(1);
+        responses.Count(r => r.StatusCode == HttpStatusCode.Conflict).ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task CancelBooking_Twice_ReturnsConflict()
+    {
+        string city = $"DoubleCancel-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 120.00m, count: 1);
+
+        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(12);
+        DateOnly checkOut = checkIn.AddDays(2);
+
+        HttpResponseMessage createdResponse = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 1);
+        createdResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse booking =
+            (await createdResponse.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+
+        HttpResponseMessage firstCancel = await _client.PostAsync($"/bookings/{booking.Id}/cancel", null);
+        firstCancel.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        HttpResponseMessage secondCancel = await _client.PostAsync($"/bookings/{booking.Id}/cancel", null);
+        secondCancel.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task DeleteHotel_ReturnsNoContentWhenUnused_AndConflictWhenBookingsExist()
+    {
+        HotelResponse unusedHotel = await CreateHotelAsync($"Unused-{Guid.NewGuid():N}");
+        await CreateRoomTypeAsync(unusedHotel.Id, pricePerNight: 90.00m, count: 2);
+
+        HttpResponseMessage deleteUnused = await _client.DeleteAsync($"/hotels/{unusedHotel.Id}");
+        deleteUnused.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        HttpResponseMessage getDeleted = await _client.GetAsync($"/hotels/{unusedHotel.Id}");
+        getDeleted.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        HotelResponse bookedHotel = await CreateHotelAsync($"Booked-{Guid.NewGuid():N}");
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(bookedHotel.Id, pricePerNight: 110.00m, count: 1);
+        DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(14);
+        HttpResponseMessage booked = await PostBookingAsync(roomType.Id, checkIn, checkIn.AddDays(2), guests: 1);
+        booked.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        HttpResponseMessage deleteBooked = await _client.DeleteAsync($"/hotels/{bookedHotel.Id}");
+        deleteBooked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task CreateRoomType_WithCaseInsensitiveDuplicateName_ReturnsConflict()
+    {
+        HotelResponse hotel = await CreateHotelAsync($"DupRoom-{Guid.NewGuid():N}");
+        await CreateRoomTypeAsync(hotel.Id, pricePerNight: 150.00m, count: 2, name: "Deluxe Double");
+
+        HttpResponseMessage duplicate = await _client.PostAsJsonAsync($"/hotels/{hotel.Id}/room-types", new
+        {
+            name = "deluxe double",
+            capacity = 2,
+            pricePerNight = 160.00m,
+            count = 1
+        });
+
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task UpdateHotel_UpdatesProperties_AndReturnsNotFoundForUnknownId()
+    {
+        HotelResponse hotel = await CreateHotelAsync($"Update-{Guid.NewGuid():N}");
+
+        HttpResponseMessage updateResponse = await _client.PutAsJsonAsync($"/hotels/{hotel.Id}", new
+        {
+            name = "Updated Palace",
+            city = hotel.City,
+            address = "99 New Corniche",
+            stars = 5,
+            description = "Renovated"
+        });
+        updateResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        HotelResponse updated = (await updateResponse.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+        updated.Name.ShouldBe("Updated Palace");
+        updated.Stars.ShouldBe(5);
+
+        HttpResponseMessage missingResponse = await _client.PutAsJsonAsync($"/hotels/{Guid.NewGuid()}", new
+        {
+            name = "Ghost Hotel",
+            city = "Cairo",
+            address = "Nowhere",
+            stars = 3
+        });
+        missingResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -101,15 +200,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
         DateOnly checkOut = checkIn.AddDays(2);
 
-        HttpResponseMessage response = await _client.PostAsJsonAsync("/bookings", new
-        {
-            roomTypeId = Guid.NewGuid(),
-            guestName = "No Room",
-            guestEmail = "noroom@example.com",
-            checkIn,
-            checkOut,
-            guests = 1
-        });
+        HttpResponseMessage response = await PostBookingAsync(Guid.NewGuid(), checkIn, checkOut, guests: 1);
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
@@ -124,15 +215,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         DateOnly checkIn = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
         DateOnly checkOut = checkIn.AddDays(31);
 
-        HttpResponseMessage response = await _client.PostAsJsonAsync("/bookings", new
-        {
-            roomTypeId = roomType.Id,
-            guestName = "Long Stay",
-            guestEmail = "longstay@example.com",
-            checkIn,
-            checkOut,
-            guests = 1
-        });
+        HttpResponseMessage response = await PostBookingAsync(roomType.Id, checkIn, checkOut, guests: 1);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
@@ -141,6 +224,21 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         problem.ShouldNotBeNull();
         problem.Errors.ShouldContainKey("CheckOut");
     }
+
+    private Task<HttpResponseMessage> PostBookingAsync(
+        Guid roomTypeId,
+        DateOnly checkIn,
+        DateOnly checkOut,
+        int guests) =>
+        _client.PostAsJsonAsync("/bookings", new
+        {
+            roomTypeId,
+            guestName = "Integration Tester",
+            guestEmail = "tester@example.com",
+            checkIn,
+            checkOut,
+            guests
+        });
 
     private async Task<HotelResponse> CreateHotelAsync(string city)
     {
@@ -160,11 +258,12 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
     private async Task<RoomTypeResponse> CreateRoomTypeAsync(
         Guid hotelId,
         decimal pricePerNight,
-        int count)
+        int count,
+        string name = "Double")
     {
         HttpResponseMessage response = await _client.PostAsJsonAsync($"/hotels/{hotelId}/room-types", new
         {
-            name = "Double",
+            name,
             capacity = 2,
             pricePerNight,
             count
@@ -174,7 +273,7 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
         return (await response.Content.ReadFromJsonAsync<RoomTypeResponse>(JsonOptions))!;
     }
 
-    private async Task<PagedResult<SearchItem>> SearchAsync(
+    private async Task<PagedResponse<HotelSearchItemResponse>> SearchAsync(
         string city,
         DateOnly checkIn,
         DateOnly checkOut,
@@ -185,27 +284,6 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
 
         HttpResponseMessage response = await _client.GetAsync(url);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        return (await response.Content.ReadFromJsonAsync<PagedResult<SearchItem>>(JsonOptions))!;
+        return (await response.Content.ReadFromJsonAsync<PagedResponse<HotelSearchItemResponse>>(JsonOptions))!;
     }
-
-    public sealed record PagedResult<T>(
-        List<T> Items,
-        int Page,
-        int PageSize,
-        int TotalCount,
-        int TotalPages);
-
-    public sealed record SearchItem(
-        Guid Id,
-        string Name,
-        string City,
-        List<RoomTypeItem> RoomTypes);
-
-    public sealed record RoomTypeItem(
-        Guid Id,
-        string Name,
-        int Capacity,
-        decimal PricePerNight,
-        int AvailableCount,
-        decimal? TotalPrice);
 }

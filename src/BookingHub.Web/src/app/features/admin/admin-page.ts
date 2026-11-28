@@ -1,6 +1,16 @@
 import { CurrencyPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { EMPTY, Subject, catchError, switchMap } from 'rxjs';
 import { parseApiError } from '../../core/http/api-error';
 import {
   HotelResponse,
@@ -8,6 +18,7 @@ import {
   RoomTypeResponse,
 } from '../../core/models/bookinghub.models';
 import { HotelsApiService } from '../../core/services/hotels-api.service';
+import { nonBlankValidator } from '../../core/utils/form.validators';
 import { ErrorBannerComponent } from '../../shared/components/error-banner.component';
 import { StarRatingComponent } from '../../shared/components/star-rating.component';
 
@@ -21,7 +32,10 @@ import { StarRatingComponent } from '../../shared/components/star-rating.compone
 })
 export class AdminPage implements OnInit {
   private readonly fb = inject(FormBuilder);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly hotelsApi = inject(HotelsApiService);
+
+  private readonly roomTypesTrigger$ = new Subject<string | null>();
 
   readonly hotels = signal<HotelResponse[]>([]);
   readonly filterText = signal('');
@@ -61,19 +75,48 @@ export class AdminPage implements OnInit {
   });
 
   readonly hotelForm = this.fb.nonNullable.group({
-    name: ['', [Validators.required, Validators.maxLength(200)]],
-    city: ['', [Validators.required, Validators.maxLength(100)]],
-    address: ['', [Validators.required, Validators.maxLength(300)]],
+    name: ['', [nonBlankValidator, Validators.maxLength(200)]],
+    city: ['', [nonBlankValidator, Validators.maxLength(100)]],
+    address: ['', [nonBlankValidator, Validators.maxLength(300)]],
     stars: [4, [Validators.required, Validators.min(1), Validators.max(5)]],
     description: ['', [Validators.maxLength(2000)]],
   });
 
   readonly roomTypeForm = this.fb.nonNullable.group({
-    name: ['', [Validators.required, Validators.maxLength(100)]],
+    name: ['', [nonBlankValidator, Validators.maxLength(100)]],
     capacity: [2, [Validators.required, Validators.min(1), Validators.max(20)]],
     pricePerNight: [120, [Validators.required, Validators.min(0.01), Validators.max(1_000_000)]],
     count: [5, [Validators.required, Validators.min(1), Validators.max(10_000)]],
   });
+
+  constructor() {
+    this.roomTypesTrigger$
+      .pipe(
+        switchMap((hotelId) => {
+          if (!hotelId) {
+            this.roomTypes.set([]);
+            this.loadingRoomTypes.set(false);
+            return EMPTY;
+          }
+
+          this.loadingRoomTypes.set(true);
+          this.roomTypeError.set(null);
+
+          return this.hotelsApi.getRoomTypes(hotelId).pipe(
+            catchError((err) => {
+              this.loadingRoomTypes.set(false);
+              this.roomTypeError.set(parseApiError(err, 'Failed to load room types'));
+              return EMPTY;
+            }),
+          );
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((roomTypes) => {
+        this.roomTypes.set(roomTypes);
+        this.loadingRoomTypes.set(false);
+      });
+  }
 
   ngOnInit(): void {
     this.loadHotels();
@@ -86,7 +129,7 @@ export class AdminPage implements OnInit {
   startCreateHotel(): void {
     this.isCreatingNew.set(true);
     this.selectedHotelId.set(null);
-    this.roomTypes.set([]);
+    this.roomTypesTrigger$.next(null);
     this.confirmingDelete.set(false);
     this.hotelActionError.set(null);
     this.hotelSuccessMessage.set(null);
@@ -119,10 +162,14 @@ export class AdminPage implements OnInit {
       description: hotel.description ?? '',
     });
 
-    this.loadRoomTypes(hotel.id);
+    this.roomTypesTrigger$.next(hotel.id);
   }
 
   saveHotel(): void {
+    if (this.savingHotel()) {
+      return;
+    }
+
     if (this.hotelForm.invalid) {
       this.hotelForm.markAllAsTouched();
       return;
@@ -142,20 +189,23 @@ export class AdminPage implements OnInit {
     this.hotelSuccessMessage.set(null);
 
     if (this.isCreatingNew()) {
-      this.hotelsApi.create(payload).subscribe({
-        next: (created) => {
-          this.savingHotel.set(false);
-          this.hotels.update((list) =>
-            [...list, created].sort((a, b) => a.name.localeCompare(b.name)),
-          );
-          this.selectHotel(created);
-          this.hotelSuccessMessage.set(`Created hotel "${created.name}". Now add room types below.`);
-        },
-        error: (err) => {
-          this.savingHotel.set(false);
-          this.hotelActionError.set(parseApiError(err, 'Failed to create hotel'));
-        },
-      });
+      this.hotelsApi
+        .create(payload)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          next: (created) => {
+            this.savingHotel.set(false);
+            this.hotels.update((list) =>
+              [...list, created].sort((a, b) => a.name.localeCompare(b.name)),
+            );
+            this.selectHotel(created);
+            this.hotelSuccessMessage.set(`Created hotel "${created.name}". Now add room types below.`);
+          },
+          error: (err) => {
+            this.savingHotel.set(false);
+            this.hotelActionError.set(parseApiError(err, 'Failed to create hotel'));
+          },
+        });
       return;
     }
 
@@ -165,21 +215,31 @@ export class AdminPage implements OnInit {
       return;
     }
 
-    this.hotelsApi.update(id, payload).subscribe({
-      next: (updated) => {
-        this.savingHotel.set(false);
-        this.hotels.update((list) =>
-          list
-            .map((h) => (h.id === updated.id ? updated : h))
-            .sort((a, b) => a.name.localeCompare(b.name)),
-        );
-        this.hotelSuccessMessage.set(`Saved updates to "${updated.name}".`);
-      },
-      error: (err) => {
-        this.savingHotel.set(false);
-        this.hotelActionError.set(parseApiError(err, 'Failed to update hotel'));
-      },
-    });
+    this.hotelsApi
+      .update(id, payload)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updated) => {
+          this.savingHotel.set(false);
+          this.hotels.update((list) =>
+            list
+              .map((h) => (h.id === updated.id ? updated : h))
+              .sort((a, b) => a.name.localeCompare(b.name)),
+          );
+          this.hotelForm.reset({
+            name: updated.name,
+            city: updated.city,
+            address: updated.address,
+            stars: updated.stars,
+            description: updated.description ?? '',
+          });
+          this.hotelSuccessMessage.set(`Saved updates to "${updated.name}".`);
+        },
+        error: (err) => {
+          this.savingHotel.set(false);
+          this.hotelActionError.set(parseApiError(err, 'Failed to update hotel'));
+        },
+      });
   }
 
   requestDeleteHotel(): void {
@@ -193,7 +253,7 @@ export class AdminPage implements OnInit {
 
   confirmDeleteHotel(): void {
     const hotel = this.selectedHotel();
-    if (!hotel) {
+    if (!hotel || this.deletingHotel()) {
       return;
     }
 
@@ -201,30 +261,33 @@ export class AdminPage implements OnInit {
     this.hotelActionError.set(null);
     this.hotelSuccessMessage.set(null);
 
-    this.hotelsApi.delete(hotel.id).subscribe({
-      next: () => {
-        this.deletingHotel.set(false);
-        this.confirmingDelete.set(false);
-        const remaining = this.hotels().filter((h) => h.id !== hotel.id);
-        this.hotels.set(remaining);
-        if (remaining.length > 0) {
-          this.selectHotel(remaining[0]);
-        } else {
-          this.startCreateHotel();
-        }
-        this.hotelSuccessMessage.set(`Deleted hotel "${hotel.name}".`);
-      },
-      error: (err) => {
-        this.deletingHotel.set(false);
-        this.confirmingDelete.set(false);
-        this.hotelActionError.set(parseApiError(err, 'Unable to delete hotel'));
-      },
-    });
+    this.hotelsApi
+      .delete(hotel.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.deletingHotel.set(false);
+          this.confirmingDelete.set(false);
+          const remaining = this.hotels().filter((h) => h.id !== hotel.id);
+          this.hotels.set(remaining);
+          if (remaining.length > 0) {
+            this.selectHotel(remaining[0]);
+          } else {
+            this.startCreateHotel();
+          }
+          this.hotelSuccessMessage.set(`Deleted hotel "${hotel.name}".`);
+        },
+        error: (err) => {
+          this.deletingHotel.set(false);
+          this.confirmingDelete.set(false);
+          this.hotelActionError.set(parseApiError(err, 'Unable to delete hotel'));
+        },
+      });
   }
 
   addRoomType(): void {
     const hotelId = this.selectedHotelId();
-    if (!hotelId) {
+    if (!hotelId || this.addingRoomType()) {
       return;
     }
 
@@ -245,14 +308,17 @@ export class AdminPage implements OnInit {
         pricePerNight: Number(raw.pricePerNight),
         count: Number(raw.count),
       })
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (created) => {
           this.addingRoomType.set(false);
-          this.roomTypes.update((list) =>
-            [...list, created].sort(
-              (a, b) => a.pricePerNight - b.pricePerNight || a.name.localeCompare(b.name),
-            ),
-          );
+          if (this.selectedHotelId() === hotelId) {
+            this.roomTypes.update((list) =>
+              [...list, created].sort(
+                (a, b) => a.pricePerNight - b.pricePerNight || a.name.localeCompare(b.name),
+              ),
+            );
+          }
           this.roomTypeForm.reset({
             name: '',
             capacity: 2,
@@ -308,36 +374,23 @@ export class AdminPage implements OnInit {
     this.loadingHotels.set(true);
     this.hotelsError.set(null);
 
-    this.hotelsApi.getAll().subscribe({
-      next: (hotels) => {
-        this.hotels.set(hotels);
-        this.loadingHotels.set(false);
-        if (hotels.length > 0 && !this.selectedHotelId() && !this.isCreatingNew()) {
-          this.selectHotel(hotels[0]);
-        } else if (hotels.length === 0) {
-          this.startCreateHotel();
-        }
-      },
-      error: (err) => {
-        this.loadingHotels.set(false);
-        this.hotelsError.set(parseApiError(err, 'Failed to load hotels'));
-      },
-    });
-  }
-
-  private loadRoomTypes(hotelId: string): void {
-    this.loadingRoomTypes.set(true);
-    this.roomTypeError.set(null);
-
-    this.hotelsApi.getRoomTypes(hotelId).subscribe({
-      next: (roomTypes) => {
-        this.roomTypes.set(roomTypes);
-        this.loadingRoomTypes.set(false);
-      },
-      error: (err) => {
-        this.loadingRoomTypes.set(false);
-        this.roomTypeError.set(parseApiError(err, 'Failed to load room types'));
-      },
-    });
+    this.hotelsApi
+      .getAll()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (hotels) => {
+          this.hotels.set(hotels);
+          this.loadingHotels.set(false);
+          if (hotels.length > 0 && !this.selectedHotelId() && !this.isCreatingNew()) {
+            this.selectHotel(hotels[0]);
+          } else if (hotels.length === 0) {
+            this.startCreateHotel();
+          }
+        },
+        error: (err) => {
+          this.loadingHotels.set(false);
+          this.hotelsError.set(parseApiError(err, 'Failed to load hotels'));
+        },
+      });
   }
 }

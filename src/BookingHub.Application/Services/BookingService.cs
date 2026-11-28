@@ -17,18 +17,31 @@ public sealed class BookingService(
 {
     private BookingOptions Options => options.Value;
 
-    public async Task<BookingResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<Result<BookingResponse>> GetByIdAsync(Guid id, CancellationToken cancellationToken)
     {
         Booking? booking = await bookings.GetByIdNoTrackingAsync(id, cancellationToken);
-        return booking?.ToResponse(booking.RoomType.Hotel, booking.RoomType);
+        if (booking is null)
+        {
+            return Result<BookingResponse>.Failure(ServiceError.NotFound(
+                "Booking not found",
+                $"Booking '{id}' was not found."));
+        }
+
+        return Result<BookingResponse>.Success(booking.ToResponse(booking.RoomType.Hotel, booking.RoomType));
     }
 
     public async Task<Result<BookingResponse>> CreateAsync(
         CreateBookingRequest request,
         CancellationToken cancellationToken)
     {
-        int nights = BookingPolicy.CalculateNights(request.CheckIn, request.CheckOut);
-        if (nights > Options.MaxNights)
+        if (request.CheckOut <= request.CheckIn)
+        {
+            return Result<BookingResponse>.Failure(ServiceError.Validation(
+                nameof(CreateBookingRequest.CheckOut),
+                "Check-out date must be after check-in date."));
+        }
+
+        if (!BookingPolicy.IsWithinMaxNights(request.CheckIn, request.CheckOut, Options.MaxNights))
         {
             return Result<BookingResponse>.Failure(ServiceError.Validation(
                 nameof(CreateBookingRequest.CheckOut),
@@ -97,6 +110,9 @@ public sealed class BookingService(
 
     public async Task<Result<BookingResponse>> CancelAsync(Guid id, CancellationToken cancellationToken)
     {
+        await using IUnitOfWorkTransaction transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
+
+        // Lock the booking row so concurrent cancellations serialize and only one succeeds.
         Booking? booking = await bookings.GetForCancellationAsync(id, cancellationToken);
         if (booking is null)
         {
@@ -121,18 +137,30 @@ public sealed class BookingService(
 
         if (failure == CancellationFailure.CancellationWindowClosed)
         {
-            string detail = Options.CancellationHours == 0
-                ? $"Booking '{id}' cannot be cancelled after its check-in date ({booking.CheckIn:yyyy-MM-dd})."
-                : $"Booking '{id}' cannot be cancelled less than {Options.CancellationHours} hour(s) before check-in ({booking.CheckIn:yyyy-MM-dd}).";
+            string title;
+            string detail;
+            if (Options.CancellationHours == 0)
+            {
+                title = "Cannot cancel booking after check-in";
+                detail = $"Booking '{id}' cannot be cancelled after its check-in date ({booking.CheckIn:yyyy-MM-dd}).";
+            }
+            else
+            {
+                DateTimeOffset deadline = BookingPolicy.GetCancellationDeadline(
+                    booking.CheckIn,
+                    Options.CancellationHours);
+                title = "Cancellation window closed";
+                detail =
+                    $"Booking '{id}' can no longer be cancelled; the cancellation deadline ({deadline:yyyy-MM-dd HH:mm} UTC) has passed.";
+            }
 
-            return Result<BookingResponse>.Failure(ServiceError.Conflict(
-                "Cannot cancel booking after check-in",
-                detail));
+            return Result<BookingResponse>.Failure(ServiceError.Conflict(title, detail));
         }
 
         booking.Status = BookingStatus.Cancelled;
         booking.CancelledAtUtc = now;
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return Result<BookingResponse>.Success(
             booking.ToResponse(booking.RoomType.Hotel, booking.RoomType));

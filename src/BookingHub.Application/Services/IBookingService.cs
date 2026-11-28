@@ -5,7 +5,7 @@ namespace BookingHub.Application.Services;
 
 public interface IBookingService
 {
-    Task<BookingResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
+    Task<Result<BookingResponse>> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 
     Task<Result<BookingResponse>> CreateAsync(
         CreateBookingRequest request,

@@ -67,8 +67,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.HasIndex(rt => new { rt.HotelId, rt.Name })
                 .IsUnique();
 
-            // Cascade delete in V1: RoomType is owned by Hotel and no Booking references exist yet.
-            // Revisit to Restrict or soft-delete once Bookings are introduced (T07+).
+            // RoomType is owned by Hotel (Cascade), while Booking -> RoomType uses Restrict so
+            // deleting a hotel with existing bookings is blocked by both HotelService and the DB.
             entity.HasOne(rt => rt.Hotel)
                 .WithMany(h => h.RoomTypes)
                 .HasForeignKey(rt => rt.HotelId)

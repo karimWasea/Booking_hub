@@ -1,4 +1,5 @@
 using BookingHub.Domain.Entities;
+using BookingHub.Domain.Services;
 
 namespace BookingHub.Application.Dtos;
 
@@ -42,7 +43,7 @@ public static class BookingMappings
             booking.GuestEmail,
             booking.CheckIn,
             booking.CheckOut,
-            booking.CheckOut.DayNumber - booking.CheckIn.DayNumber,
+            BookingPolicy.CalculateNights(booking.CheckIn, booking.CheckOut),
             booking.Guests,
             booking.TotalPrice,
             booking.Status,

@@ -16,9 +16,11 @@ public sealed class BookingRepository(AppDbContext dbContext) : IBookingReposito
 
     public Task<Booking?> GetForCancellationAsync(Guid id, CancellationToken cancellationToken) =>
         dbContext.Bookings
+            .FromSqlInterpolated($"SELECT * FROM bookings WHERE \"Id\" = {id} FOR UPDATE")
             .Include(booking => booking.RoomType)
             .ThenInclude(roomType => roomType.Hotel)
-            .FirstOrDefaultAsync(booking => booking.Id == id, cancellationToken);
+            .OrderBy(booking => booking.Id)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public Task<RoomType?> GetRoomTypeForUpdateAsync(
         Guid roomTypeId,

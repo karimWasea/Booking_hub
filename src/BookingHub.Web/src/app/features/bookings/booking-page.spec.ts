@@ -1,14 +1,17 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { ActivatedRoute, ParamMap, convertToParamMap, provideRouter } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
 import { BookingPage } from './booking-page';
 
 describe('BookingPage', () => {
   let httpMock: HttpTestingController;
+  let paramMap$: BehaviorSubject<ParamMap>;
 
   beforeEach(async () => {
+    paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: 'booking-1' }));
+
     await TestBed.configureTestingModule({
       imports: [BookingPage],
       providers: [
@@ -18,8 +21,10 @@ describe('BookingPage', () => {
         {
           provide: ActivatedRoute,
           useValue: {
-            paramMap: of(convertToParamMap({ id: 'booking-1' })),
-            snapshot: { paramMap: convertToParamMap({ id: 'booking-1' }) },
+            paramMap: paramMap$.asObservable(),
+            get snapshot() {
+              return { paramMap: paramMap$.value };
+            },
           },
         },
       ],
@@ -86,5 +91,36 @@ describe('BookingPage', () => {
 
     expect(component.booking()?.status).toBe('Cancelled');
     expect(component.cancelSuccess()).toBe(true);
+  });
+
+  it('cancels stale booking fetch when route id changes rapidly', () => {
+    const fixture = TestBed.createComponent(BookingPage);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const firstReq = httpMock.expectOne('/api/bookings/booking-1');
+    paramMap$.next(convertToParamMap({ id: 'booking-2' }));
+    expect(firstReq.cancelled).toBe(true);
+
+    const secondReq = httpMock.expectOne('/api/bookings/booking-2');
+    secondReq.flush({
+      id: 'booking-2',
+      hotelId: 'h-2',
+      hotelName: 'Nile Corniche Palace',
+      roomTypeId: 'rt-2',
+      roomTypeName: 'Double',
+      guestName: 'Karim Naser',
+      guestEmail: 'karim@example.com',
+      checkIn: '2027-03-01',
+      checkOut: '2027-03-03',
+      nights: 2,
+      guests: 2,
+      totalPrice: 440,
+      status: 'Confirmed',
+      createdAtUtc: '2027-01-12T10:00:00Z',
+      cancelledAtUtc: null,
+    });
+
+    expect(component.booking()?.id).toBe('booking-2');
   });
 });

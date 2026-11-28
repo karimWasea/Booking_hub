@@ -1,6 +1,6 @@
 # BookingHub
 
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/karimWasea/Booking_hub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/karimWasea/Booking_hub/actions/workflows/ci.yml)
 
 A hotel booking backend built progressively from a simple CRUD API (**V1**) through Clean Architecture, DDD, CQRS, and Modular Monolith to Microservices on Kubernetes (**V10**).
 
@@ -119,6 +119,12 @@ npm install
 npm start
 ```
 
+If you started the API with `docker compose up` (port `8081`), use:
+
+```bash
+npm run start:docker
+```
+
 Open **`http://localhost:4200`** (`proxy.conf.json` forwards `/api/*` to the API):
 
 - **Explore & Book (`/`):** filter hotels by city, dates and guests with live availability,
@@ -142,6 +148,7 @@ npm test -- --watch=false
 | `ConnectionStrings:DefaultConnection` | – (required) | PostgreSQL connection string. Use user-secrets or env vars. |
 | `Booking:MaxNights` | `30` | Maximum nights per booking (validated `1–365` on startup). |
 | `Booking:CancellationHours` | `24` (base/Production), `0` (Development) | Hours before the end of the check-in day when cancellation closes. `0` preserves V1 behaviour. |
+| `HttpsRedirection:Enabled` | `false` | Enables ASP.NET Core HTTPS redirection in Production (keep `false` when TLS terminates at a reverse proxy). |
 | `Cors:AllowedOrigins` | `http://localhost:4200`, `https://localhost:4200` | Allowed frontend origins. |
 
 `BookingOptions` is bound with the Options pattern and validated on startup, so an invalid value
@@ -154,13 +161,8 @@ dotnet test tests/BookingHub.UnitTests/BookingHub.UnitTests.csproj
 dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj
 ```
 
-- **Unit tests (28):** xUnit + Shouldly. Cover overlapping dates / half-open intervals, peak
-  occupancy, price calculation, max nights and the cancellation deadline (including the exact
-  boundary).
-- **Integration tests (5):** `WebApplicationFactory<Program>` + Testcontainers PostgreSQL. Cover
-  the full flow create hotel → search → book → cancel, health endpoints, validation errors,
-  unknown room types and the max-nights rule. Every run starts from a fresh database container,
-  so Docker must be running.
+- **Unit tests:** xUnit + Shouldly covering Domain rules (`BookingPolicy`, `RoomAvailability`), Application services (`BookingService`, `HotelService`), and FluentValidation validators.
+- **Integration tests:** `WebApplicationFactory<Program>` + Testcontainers PostgreSQL covering health checks, full booking lifecycle, concurrent overbooking prevention (`409`), double cancellation (`409`), hotel deletion guards (`204`/`409`), duplicate room types (`409`), hotel updates, validation errors, unknown entities, and max-nights rules. Every run starts from a fresh database container, so Docker must be running.
 
 ## Health Checks
 
@@ -212,8 +214,7 @@ docker run --rm --entrypoint id bookinghub-api:local   # uid=1654(app)
 1. restore, build in `Release`, run unit tests and integration tests (Testcontainers PostgreSQL)
 2. build the Docker image and fail if it is 250 MiB or larger
 
-See [docs/ci.md](docs/ci.md) for branch-protection steps. The badge at the top uses
-`OWNER/REPO` as a placeholder until a GitHub remote is configured.
+See [docs/ci.md](docs/ci.md) for branch-protection steps.
 
 ## Key Design Notes
 

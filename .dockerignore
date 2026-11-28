@@ -22,6 +22,7 @@ docker-compose.yml
 # Unrelated local projects
 DentalSupplyAgent/
 job-search-tracker/
+ubuntu-setup/
 
 # Frontend (not needed by the API image)
 src/BookingHub.Web/

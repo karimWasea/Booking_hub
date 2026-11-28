@@ -32,16 +32,16 @@ public class HotelsController(IHotelService hotelService) : ControllerBase
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType<HotelResponse>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<HotelResponse>> GetById(Guid id, CancellationToken cancellationToken)
     {
-        HotelResponse? hotel = await hotelService.GetByIdAsync(id, cancellationToken);
-        return hotel is null ? NotFound() : Ok(hotel);
+        Result<HotelResponse> result = await hotelService.GetByIdAsync(id, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
     }
 
     [HttpPost]
     [ProducesResponseType<HotelResponse>(StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<HotelResponse>> Create(
         CreateHotelRequest request,
         CancellationToken cancellationToken)
@@ -52,20 +52,20 @@ public class HotelsController(IHotelService hotelService) : ControllerBase
 
     [HttpPut("{id:guid}")]
     [ProducesResponseType<HotelResponse>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<HotelResponse>> Update(
         Guid id,
         UpdateHotelRequest request,
         CancellationToken cancellationToken)
     {
-        HotelResponse? hotel = await hotelService.UpdateAsync(id, request, cancellationToken);
-        return hotel is null ? NotFound() : Ok(hotel);
+        Result<HotelResponse> result = await hotelService.UpdateAsync(id, request, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
     }
 
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
@@ -75,21 +75,21 @@ public class HotelsController(IHotelService hotelService) : ControllerBase
 
     [HttpGet("{id:guid}/room-types")]
     [ProducesResponseType<IReadOnlyList<RoomTypeResponse>>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<IReadOnlyList<RoomTypeResponse>>> GetRoomTypes(
         Guid id,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<RoomTypeResponse>? roomTypes =
+        Result<IReadOnlyList<RoomTypeResponse>> result =
             await hotelService.GetRoomTypesAsync(id, cancellationToken);
-        return roomTypes is null ? NotFound() : Ok(roomTypes);
+        return result.IsSuccess ? Ok(result.Value) : result.Error!.ToActionResult(this);
     }
 
     [HttpPost("{id:guid}/room-types")]
     [ProducesResponseType<RoomTypeResponse>(StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RoomTypeResponse>> CreateRoomType(
         Guid id,
         CreateRoomTypeRequest request,

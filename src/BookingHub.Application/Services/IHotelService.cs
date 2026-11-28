@@ -11,18 +11,18 @@ public interface IHotelService
         SearchHotelsRequest request,
         CancellationToken cancellationToken);
 
-    Task<HotelResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
+    Task<Result<HotelResponse>> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 
     Task<HotelResponse> CreateAsync(CreateHotelRequest request, CancellationToken cancellationToken);
 
-    Task<HotelResponse?> UpdateAsync(
+    Task<Result<HotelResponse>> UpdateAsync(
         Guid id,
         UpdateHotelRequest request,
         CancellationToken cancellationToken);
 
     Task<Result> DeleteAsync(Guid id, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<RoomTypeResponse>?> GetRoomTypesAsync(
+    Task<Result<IReadOnlyList<RoomTypeResponse>>> GetRoomTypesAsync(
         Guid hotelId,
         CancellationToken cancellationToken);
 

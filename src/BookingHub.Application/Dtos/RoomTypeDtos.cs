@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using BookingHub.Domain.Entities;
 
 namespace BookingHub.Application.Dtos;
@@ -21,15 +20,6 @@ public sealed record RoomTypeResponse(
 
 public static class RoomTypeMappings
 {
-    public static Expression<Func<RoomType, RoomTypeResponse>> ToResponseExpression { get; } =
-        roomType => new RoomTypeResponse(
-            roomType.Id,
-            roomType.HotelId,
-            roomType.Name,
-            roomType.Capacity,
-            roomType.PricePerNight,
-            roomType.Count);
-
     public static RoomTypeResponse ToResponse(this RoomType roomType) =>
         new(
             roomType.Id,

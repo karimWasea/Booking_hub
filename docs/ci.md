@@ -10,7 +10,11 @@
    - run the unit tests
    - run the integration tests with Testcontainers PostgreSQL
    - upload `.trx` test results as an artifact
-2. **Docker image**
+2. **Frontend build and test**
+   - install npm dependencies (`npm ci`) in `src/BookingHub.Web`
+   - run the production Angular build (`npm run build`)
+   - run Vitest unit tests (`npm test -- --watch=false`)
+3. **Docker image**
    - build the multi-stage API image
    - fail if the image is 250 MiB or larger
 
@@ -28,6 +32,7 @@ The repository must be on GitHub for branch protection to apply. After the first
 5. Enable **Require status checks to pass before merging**.
 6. Select the CI checks:
    - `Build and test`
+   - `Frontend build and test`
    - `Docker image`
 7. Save the rule.
 
@@ -35,11 +40,10 @@ Now a pull request cannot be merged while CI is failing or still running.
 
 ## CI badge
 
-The badge at the top of `README.md` uses `OWNER/REPO` as a placeholder because this checkout has no
-GitHub remote yet. Replace both occurrences with the real repository, for example:
+The badge at the top of `README.md` points to this repository (`karimWasea/Booking_hub`):
 
 ```markdown
-[![CI](https://github.com/karim/BookingHub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/karim/BookingHub/actions/workflows/ci.yml)
+[![CI](https://github.com/karimWasea/Booking_hub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/karimWasea/Booking_hub/actions/workflows/ci.yml)
 ```
 
 The badge becomes live after the workflow has run at least once on the default branch.

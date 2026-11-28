@@ -13,7 +13,7 @@ export function todayUtcIso(): string {
 
 export function addDaysIso(isoDate: string, days: number): string {
   const parsed = parseIsoDateUtc(isoDate);
-  if (!parsed) {
+  if (parsed === null) {
     return isoDate;
   }
   return formatUtcDateInput(new Date(parsed + days * MS_PER_DAY));
