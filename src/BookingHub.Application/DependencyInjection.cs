@@ -1,8 +1,6 @@
 using BookingHub.Application.Abstractions.Events;
 using BookingHub.Application.Configuration;
 using BookingHub.Application.Events;
-using BookingHub.Application.Services;
-using BookingHub.Domain.Events;
 using BookingHub.Domain.Policies;
 using FluentValidation;
 using Microsoft.Extensions.Configuration;
@@ -40,15 +38,7 @@ public static class DependencyInjection
             return new StandardCancellationPolicy(opts.FreeCancellationHours, opts.CancellationHours);
         });
 
-        services.AddScoped<IDomainEventDispatcher, DomainEventDispatcher>();
-        services.AddScoped<IDomainEventHandler<BookingCreatedDomainEvent>, BookingCreatedDomainEventHandler>();
-        services.AddScoped<IDomainEventHandler<BookingConfirmedDomainEvent>, BookingConfirmedDomainEventHandler>();
-        services.AddScoped<IDomainEventHandler<BookingCancelledDomainEvent>, BookingCancelledDomainEventHandler>();
-        services.AddScoped<IDomainEventHandler<BookingCompletedDomainEvent>, BookingCompletedDomainEventHandler>();
-        services.AddScoped<IDomainEventHandler<HotelCreatedDomainEvent>, HotelCreatedDomainEventHandler>();
-
-        services.AddScoped<IHotelService, HotelService>();
-        services.AddScoped<IBookingService, BookingService>();
+        services.AddScoped<IDomainEventDispatcher, MediatorDomainEventDispatcher>();
 
         return services;
     }

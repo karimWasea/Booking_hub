@@ -9,7 +9,30 @@ A hotel booking backend built progressively from a simple CRUD API (**V1**) thro
 - [docs/ddd/glossary.md](docs/ddd/glossary.md) – ubiquitous language glossary (36 terms)
 - [docs/ddd/event-storming.md](docs/ddd/event-storming.md) – event storming board & bounded context map
 - [docs/repository-and-unit-of-work.md](docs/repository-and-unit-of-work.md) – why (and when) to put repositories on top of EF Core
-- [docs/ci.md](docs/ci.md) – CI workflow and branch-protection setup
+- [docs/ci.md](docs/ci.md) – CI/CD workflow, branch protection, and merge email notifications
+
+## V4 – CQRS + Mediator + Vertical Slices + Minimal APIs + Redis (Tasks T31–T40)
+
+V4 splits **writes (commands)** from **reads (queries)**, organizes every feature into a self-contained **vertical slice**, replaces controllers with **Minimal APIs (REPR)**, introduces cross-cutting **Mediator pipeline behaviors**, and accelerates reads with **`AsNoTracking` projections + `HybridCache` backed by Redis**:
+
+```text
+Minimal API Endpoint (REPR) ──► Mediator ──► [Logging → Validation → Caching → Transaction] ──► Handler
+                                                                                                  │
+                                 ┌────────────────────────────────────────────────────────────────┴────────────────────────┐
+                                 ▼                                                                                         ▼
+                 Commands (Write Side)                                                                     Queries (Fast Read Side)
+         EF Core tracked aggregates + xmin                                                        AsNoTracking SQL projections + hotel_stats
+          Returns Result<Guid> / Result                                                                HybridCache (L1 Memory + L2 Redis)
+```
+
+- **MiniMediator Learning Exercise (T31):** Built `BookingHub.Application.MiniMediator` (`IRequest<T>`, `IRequestHandler<,>`, `ISender`, `ConcurrentDictionary` type cache, `AddMiniMediator` assembly scanner) covered by unit tests and documented in [docs/learning-notes.md](docs/learning-notes.md).
+- **Source-Generated Mediator & Vertical Slices (T32):** Adopted `Mediator.SourceGenerator` (`3.0.2`), removed monolithic `HotelService`/`BookingService`, and organized features under `Features/{Hotels|Bookings}/{Feature}/`.
+- **Commands (T33):** Every state mutation (`CreateBooking`, `CancelBooking`, `CompleteBooking`, `CreateHotel`, `UpdateHotel`, `DeleteHotel`, `AddRoomType`, `ChangeRoomTypePrice`) runs through an `ICommand` handler that loads the aggregate, invokes domain methods, saves via `IUnitOfWork`, and returns `Result<Guid>` or `Result` (never domain entities).
+- **Fast Read Side (T34):** Dedicated read ports (`IHotelReadRepository`, `IBookingReadRepository`) use `AsNoTracking()` SQL projections shaped directly into API DTOs, alongside a denormalized `hotel_stats` read table (`IHotelStatsStore`).
+- **Pipeline Behaviors (T35–T37):** Automatic outer-to-inner pipeline: `LoggingBehavior` (timings, `> 500 ms` slow-request warnings, zero PII) → `ValidationBehavior` (FluentValidation short-circuit to `400`) → `CachingBehavior` (`ICacheableQuery` caching successful payloads only) → `TransactionBehavior` (`IBaseCommand` only, committing before domain events fire).
+- **Domain Events via Mediator (T38):** `MediatorDomainEventDispatcher` publishes post-commit notifications to independent `INotificationHandler`s (`SendConfirmationEmailHandler`, `UpdateHotelStatsHandler`, and lifecycle log handlers).
+- **Minimal APIs — REPR Pattern (T39):** Replaced MVC controllers with auto-discovered `IEndpoint` slices (`AddEndpoints` / `MapEndpoints`) featuring explicit OpenAPI tags, summaries, and `ProblemDetails` status metadata.
+- **HybridCache + Redis (T40):** Layers L1 in-memory (`1 min`) + L2 distributed Redis (`5 min`) caching with stampede protection on `ICacheableQuery` (`GetHotelByIdQuery`), automatically invalidated via `ICacheInvalidator` on hotel and room-type mutations.
 
 ## V3 – Tactical Domain-Driven Design (Tasks T21–T30)
 
@@ -53,7 +76,7 @@ Controllers only translate HTTP to service calls and service results to status c
 
 ## Quick Start with Docker Compose
 
-The whole stack – API, PostgreSQL and pgAdmin – starts with one command:
+The whole stack – API, PostgreSQL, Redis, and pgAdmin – starts with one command:
 
 ```bash
 docker compose up --build
@@ -63,10 +86,11 @@ docker compose up --build
 |---|---|---|
 | API | `http://localhost:8081` | Scalar UI at `/scalar/v1`, OpenAPI at `/openapi/v1.json` |
 | PostgreSQL | `localhost:5433` | database `bookinghub`, user `postgres` |
+| Redis | `localhost:6379` | L2 distributed cache for `HybridCache` (`redis:7-alpine`) |
 | pgAdmin | `http://localhost:5050` | `admin@bookinghub.com` / `admin` by default |
 
-Copy `.env.example` to `.env` to override ports and credentials. PostgreSQL has a
-`pg_isready` healthcheck and the API waits for it (`depends_on: condition: service_healthy`).
+Copy `.env.example` to `.env` to override ports and credentials. PostgreSQL and Redis have
+healthchecks and the API waits for them (`depends_on: condition: service_healthy`).
 Migrations and seed data run on startup **in Development only**; the compose stack sets
 `ASPNETCORE_ENVIRONMENT=Development`.
 
@@ -159,6 +183,8 @@ npm test -- --watch=false
 | Setting | Default | Description |
 |---|---|---|
 | `ConnectionStrings:DefaultConnection` | – (required) | PostgreSQL connection string. Use user-secrets or env vars. |
+| `ConnectionStrings:Redis` | – (optional) | Redis connection string for `HybridCache` L2 distributed cache (falls back to L1 in-memory when unset). |
+| `REDIS_URL` | – (optional fallback) | Redis URI (`redis://...` / `rediss://...`) automatically parsed on platforms like Railway. |
 | `Booking:MaxNights` | `30` | Maximum nights per booking (validated `1–365` on startup). |
 | `Booking:FreeCancellationHours` | `48` | Hours before check-in day start when cancellation switches from free to a 1-night fee. |
 | `Booking:CancellationHours` | `24` (base/Production), `0` (Development) | Hours before the end of the check-in day when cancellation closes. `0` preserves V1 behaviour. |
@@ -177,11 +203,12 @@ fails fast instead of surfacing on the first request.
 
 ```bash
 dotnet test tests/BookingHub.UnitTests/BookingHub.UnitTests.csproj
-dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj
+dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj --filter "Category!=E2E"
+dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj --filter "Category=E2E"
 ```
 
-- **Unit tests:** xUnit + Shouldly covering Domain rules (`BookingPolicy`, `RoomAvailability`), Application services (`BookingService`, `HotelService`), and FluentValidation validators.
-- **Integration tests:** `WebApplicationFactory<Program>` + Testcontainers PostgreSQL covering health checks, full booking lifecycle, concurrent overbooking prevention (`409`), double cancellation (`409`), hotel deletion guards (`204`/`409`), duplicate room types (`409`), hotel updates, validation errors, unknown entities, and max-nights rules. Every run starts from a fresh database container, so Docker must be running.
+- **Unit tests:** xUnit + Shouldly covering Domain aggregates, value objects, policies (`WeekendPricingPolicy`, `StandardCancellationPolicy`), `MiniMediator`, CQRS command/query handlers, pipeline behaviors (`ValidationBehavior`, `LoggingBehavior`, `CachingBehavior`, `TransactionBehavior`), domain event handlers, and FluentValidation validators.
+- **Integration & E2E tests:** `WebApplicationFactory<Program>` + Testcontainers PostgreSQL & Redis covering health checks, full booking lifecycle, concurrent overbooking prevention (`409`), double cancellation (`409`), hotel deletion guards (`204`/`409`), duplicate room types (`409`), hotel updates & Redis cache invalidation, `hotel_stats` updates, validation errors, and full end-to-end (`Category=E2E`) user journeys. Every run starts from clean containers, so Docker must be running.
 
 ## Health Checks
 
@@ -224,7 +251,7 @@ ready for any container log collector.
 - **Scalar OpenAPI UI:** `/scalar/v1`
 - **Health Checks:** `/health/live` and `/health/ready`
 
-Add a **PostgreSQL** service in your Railway project and link `DATABASE_URL=${{Postgres.DATABASE_URL}}` to the BookingHub web service.
+Add a **PostgreSQL** service in your Railway project and link `DATABASE_URL=${{Postgres.DATABASE_URL}}` to the BookingHub web service. Optionally add a **Redis** service and link `REDIS_URL=${{Redis.REDIS_URL}}` to enable L2 distributed caching.
 
 ## Docker Image
 
@@ -240,23 +267,34 @@ docker run --rm --entrypoint id bookinghub-api:local   # uid=1654(app)
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request to `main`:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) enforces quality gates on Pull Requests and runs the full release verification suite on merges to `main`:
 
-1. restore, build in `Release`, run unit tests and integration tests (Testcontainers PostgreSQL)
-2. build the Docker image and fail if it is 250 MiB or larger
+- **On Pull Requests (`pull_request` → `main`):**
+  1. **`Lint & format check`:** strict `.NET` Release build with `-warnaserror`, `dotnet format analyzers --verify-no-changes --severity error`, and Angular production build check.
+  2. **`Build and test`:** Release build, Unit tests with `XPlat Code Coverage`, Integration tests (`Category!=E2E`, Testcontainers PostgreSQL + Redis), step summary, and `test-results` TRX artifacts.
+  3. **`Frontend build and test`:** Angular production build + Vitest unit tests.
+  4. **`Docker image`:** multi-stage `Dockerfile` build with `< 250 MiB` size gate.
+- **On Merge (`push` → `main`):**
+  - Runs the full suite above **plus** **End-to-End (E2E) tests** (`Category=E2E`) and a Cobertura **Code Coverage Report** (Markdown table in job summary + `coverage-report` artifact).
+  - **Automatic GitHub Issue on failure:** opens `[CI Failure] Main build failed on <short-sha>` whenever `build-test`, `frontend`, or `docker` fails on `main`.
+  - **Merge email notification:** sends a formatted HTML + plain-text summary email (merged branch, PR title & description, author, full CI suite status, complete changed files list, and direct links) using repository SMTP secrets (`EMAIL_USER`, `EMAIL_PASS`, `NOTIFY_EMAIL`).
 
-See [docs/ci.md](docs/ci.md) for branch-protection steps.
+See [docs/ci.md](docs/ci.md) for branch-protection rules and SMTP secret configuration.
 
 ## Key Design Notes
 
 - **Dependency rule:** Domain has no NuGet packages, Application depends only on Domain,
   Infrastructure implements Application ports, and Api wires everything together.
+- **CQRS & Vertical Slices:** Write commands mutate tracked aggregates inside a single transaction
+  (`TransactionBehavior`) and return `Result<Guid>` / `Result`, while read queries bypass change
+  tracking via `AsNoTracking` projections and `HybridCache` (L1 in-memory + L2 Redis).
 - **Hotel deletion & bookings:** `Hotel → RoomType` uses `DeleteBehavior.Cascade` so deleting an
   unused hotel removes its owned room types cleanly, while `RoomType → Booking` uses
   `DeleteBehavior.Restrict` and `DELETE /hotels/{id}` returns `409 Conflict` if any booking exists,
   so reservation history is never silently destroyed.
-- **Overbooking prevention:** `POST /bookings` locks the target `room_types` row inside a database
-  transaction (`SELECT ... FOR UPDATE`) and checks peak per-night occupancy across
-  `[CheckIn, CheckOut)` before inserting.
-- **Validation & errors:** requests are validated with FluentValidation; every 4xx/5xx error
-  returns RFC 7807 `ProblemDetails` without leaking stack traces.
+- **Overbooking prevention:** `POST /bookings` reserves per-night `RoomInventory` rows guarded by a
+  unique `(RoomTypeId, Date)` index and PostgreSQL `xmin` optimistic concurrency (`IsRowVersion()`),
+  returning `409 Conflict` under contention without double-selling the last room.
+- **Validation & errors:** requests are validated automatically in `ValidationBehavior` via
+  FluentValidation before reaching handlers; every 4xx/5xx error returns RFC 7807 `ProblemDetails`
+  with `errorCode` and without leaking stack traces.

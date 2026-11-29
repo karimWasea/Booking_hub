@@ -1,6 +1,6 @@
 namespace BookingHub.Domain.Primitives;
 
-public class Result
+public class Result : IResult
 {
     protected Result(Error? error)
     {

@@ -1,7 +1,14 @@
+using BookingHub.Application.Abstractions.Caching;
+using BookingHub.Application.Abstractions.Notifications;
 using BookingHub.Application.Abstractions.Persistence;
+using BookingHub.Application.Abstractions.Read;
+using BookingHub.Infrastructure.Caching;
 using BookingHub.Infrastructure.Data;
+using BookingHub.Infrastructure.Data.Read;
 using BookingHub.Infrastructure.Data.Repositories;
+using BookingHub.Infrastructure.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -33,7 +40,124 @@ public static class DependencyInjection
         services.AddScoped<IRoomInventoryRepository, RoomInventoryRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
+        services.AddScoped<IHotelReadRepository, HotelReadRepository>();
+        services.AddScoped<IBookingReadRepository, BookingReadRepository>();
+        services.AddScoped<IHotelStatsStore, HotelStatsStore>();
+
+        services.AddSingleton<IEmailSender, LoggingEmailSender>();
+        services.AddSingleton<ICacheInvalidator, HybridCacheInvalidator>();
+
+        string? rawRedisConnectionString = ResolveRedisConnectionString(configuration);
+        if (!string.IsNullOrWhiteSpace(rawRedisConnectionString))
+        {
+            string normalizedRedis = NormalizeRedisConnectionString(rawRedisConnectionString);
+            services.AddStackExchangeRedisCache(options =>
+            {
+                options.Configuration = normalizedRedis;
+                options.InstanceName = "bookinghub:";
+            });
+        }
+
+        services.AddHybridCache(options =>
+        {
+            options.DefaultEntryOptions = new HybridCacheEntryOptions
+            {
+                Expiration = TimeSpan.FromMinutes(5),
+                LocalCacheExpiration = TimeSpan.FromMinutes(1)
+            };
+        });
+
         return services;
+    }
+
+    private static string? ResolveRedisConnectionString(IConfiguration configuration)
+    {
+        string?[] candidates =
+        [
+            configuration.GetConnectionString("Redis"),
+            configuration["REDIS_URL"],
+            Environment.GetEnvironmentVariable("REDIS_URL"),
+            configuration["REDIS_PRIVATE_URL"],
+            Environment.GetEnvironmentVariable("REDIS_PRIVATE_URL")
+        ];
+
+        foreach (string? candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    public static string NormalizeRedisConnectionString(string raw)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(raw);
+
+        string trimmed = raw.Trim();
+        bool isRedisScheme = trimmed.StartsWith("redis://", StringComparison.OrdinalIgnoreCase);
+        bool isRedissScheme = trimmed.StartsWith("rediss://", StringComparison.OrdinalIgnoreCase);
+
+        if (!isRedisScheme && !isRedissScheme)
+        {
+            return trimmed;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            throw new InvalidOperationException("Invalid Redis connection URI format.");
+        }
+
+        string host = uri.Host.Trim('[', ']');
+        int port = uri.Port > 0 ? uri.Port : 6379;
+        string endpoint = host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
+
+        List<string> parts = [endpoint];
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            int colonIndex = uri.UserInfo.IndexOf(':');
+            if (colonIndex >= 0)
+            {
+                string user = Uri.UnescapeDataString(uri.UserInfo[..colonIndex]);
+                string password = Uri.UnescapeDataString(uri.UserInfo[(colonIndex + 1)..]);
+
+                if (!string.IsNullOrEmpty(user))
+                {
+                    parts.Add($"user={user}");
+                }
+
+                if (!string.IsNullOrEmpty(password))
+                {
+                    parts.Add($"password={password}");
+                }
+            }
+            else
+            {
+                string password = Uri.UnescapeDataString(uri.UserInfo);
+                if (!string.IsNullOrEmpty(password))
+                {
+                    parts.Add($"password={password}");
+                }
+            }
+        }
+
+        string dbSegment = uri.AbsolutePath.Trim('/');
+        if (!string.IsNullOrEmpty(dbSegment) && int.TryParse(dbSegment, out int database) && database >= 0)
+        {
+            parts.Add($"defaultDatabase={database}");
+        }
+
+        if (isRedissScheme)
+        {
+            parts.Add("ssl=true");
+        }
+
+        parts.Add("abortConnect=false");
+
+        return string.Join(',', parts);
     }
 
     private static string? ResolveConnectionString(IConfiguration configuration)

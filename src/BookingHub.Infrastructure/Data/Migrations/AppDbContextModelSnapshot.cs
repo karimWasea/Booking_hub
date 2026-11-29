@@ -171,6 +171,51 @@ namespace BookingHub.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BookingHub.Infrastructure.Data.ReadModels.HotelStats", b =>
+                {
+                    b.Property<Guid>("HotelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("City")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)")
+                        .HasDefaultValue("USD");
+
+                    b.Property<string>("HotelName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("LastBookedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("TotalBookings")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("TotalRevenue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("HotelId");
+
+                    b.ToTable("hotel_stats", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_hotel_stats_bookings", "\"TotalBookings\" >= 0");
+
+                            t.HasCheckConstraint("CK_hotel_stats_revenue", "\"TotalRevenue\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("BookingHub.Domain.Entities.Booking", b =>
                 {
                     b.HasOne("BookingHub.Domain.Entities.RoomType", "RoomType")

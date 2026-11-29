@@ -55,3 +55,110 @@
 - **Owned Value Objects & Existing Column Names:** Mapping `Address` to `"City"`/`"Address"`, `DateRange` to `"CheckIn"`/`"CheckOut"`, and `Money` to `"PricePerNight"`/`"TotalPrice"` plus `"Currency"` preserves schema continuity from V2 while evolving to rich value objects.
 - **Dynamic Weekend Pricing Across Backend & Angular:** Keeping the modal live quote in `BookingHub.Web` synchronized with `WeekendPricingPolicy` (+20% on UTC Friday/Saturday nights) ensures guests see the exact stay total before clicking reserve.
 - **Full-Stack Railway Deployment:** Extending the multi-stage `Dockerfile` to bundle the tiny Angular 22 build into `wwwroot`, parsing Railway's `DATABASE_URL` URI format in `Infrastructure`, binding Railway's `PORT` env var, and supporting `/api/*` rewrite lets one container serve both the UI and API under the 250 MiB CI gate.
+
+## V4 – CQRS + Mediator + Vertical Slices + Redis Cache (Tasks T31–T40)
+
+### T31 · MiniMediator Deep Dive (How a Mediator Works Under the Hood)
+
+Before adopting a production mediator library in T32, we built a self-contained ~78-line mediator in `src/BookingHub.Application/MiniMediator/MiniMediator.cs` so there is zero "magic" behind `ISender.Send(...)`.
+
+#### 1. The Three Core Contracts
+- **`IRequest<out TResponse>`:** A covariant marker interface implemented by every command or query to declare what response type it produces (e.g. `CreateBookingCommand : IRequest<Result<Guid>>`).
+- **`IRequestHandler<in TRequest, TResponse>`** (`where TRequest : IRequest<TResponse>`): A single-method handler contract (`Task<TResponse> Handle(TRequest request, CancellationToken cancellationToken)`) that encapsulates exactly one use case.
+- **`ISender`:** The single entry point (`Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)`) that decouples HTTP endpoints from concrete handler classes — endpoints never inject 10 different application services or handlers.
+
+#### 2. What Happens Inside `MiniMediator.Send<TResponse>`
+When a caller invokes `await sender.Send(new GetHotelByIdQuery(id), ct)`, notice a subtle C# generic constraint: the method signature only has a generic type parameter for **`TResponse`**, not **`TRequest`**. At compile time, the parameter `request` is typed as `IRequest<TResponse>`, so the concrete runtime type (`GetHotelByIdQuery`) is erased. To bridge that gap, `MiniMediator` combines **reflection** with **dependency injection** in four steps:
+
+1. **Thread-safe closed-type caching (`ConcurrentDictionary`):**
+   `MiniMediator` keeps a static `ConcurrentDictionary<(Type Request, Type Response), Type> HandlerTypes`. Using `(request.GetType(), typeof(TResponse))` as the key, `GetOrAdd` avoids repeating `MakeGenericType` on every HTTP request while remaining safe under concurrent ASP.NET Core traffic.
+2. **Closing the open generic interface (`MakeGenericType`):**
+   On a cache miss, `typeof(IRequestHandler<,>).MakeGenericType(key.Request, key.Response)` synthesizes the exact closed interface type at runtime — e.g. `IRequestHandler<GetHotelByIdQuery, Result<HotelResponse>>`.
+3. **Resolving the handler through DI (`IServiceProvider.GetRequiredService`):**
+   `serviceProvider.GetRequiredService(handlerType)` asks the current request's scoped DI container for the registered implementation. Because the container constructs the handler, every constructor dependency (`AppDbContext`, repositories, `IUnitOfWork`, policies, loggers) is injected automatically within the active HTTP scope. If nobody registered a handler for that request, `GetRequiredService` fails fast with `InvalidOperationException`.
+4. **Dynamic invocation (`MethodInfo.Invoke`):**
+   `handlerType.GetMethod(nameof(IRequestHandler<...>.Handle))!` fetches the `Handle` method metadata and calls `handleMethod.Invoke(handler, [request, cancellationToken])`. Because reflection returns `object?`, `MiniMediator` casts it back to `Task<TResponse>` and `await`s it.
+
+#### 3. DI Registration via Assembly Scanning (`AddMiniMediator`)
+Manually registering dozens of `services.AddTransient<IRequestHandler<X, Y>, XHandler>()` lines does not scale and is easy to forget. `MiniMediatorServiceCollectionExtensions.AddMiniMediator(params Assembly[] assemblies)` automates wiring at startup:
+- Iterates `assemblies.SelectMany(a => a.GetTypes())` and filters for concrete classes (`type is { IsClass: true, IsAbstract: false }`).
+- Inspects each class's implemented interfaces (`GetInterfaces()`) and matches closed generics whose `GetGenericTypeDefinition() == typeof(IRequestHandler<,>)`.
+- Registers every `(handlerInterface, implementationType)` pair as **Transient** (`services.AddTransient`), allowing handlers to stay lightweight and stateless.
+- Registers `ISender` → `MiniMediator` as **Scoped** (`services.AddScoped<ISender, MiniMediator>`). Using `Scoped` instead of `Singleton` is critical: `MiniMediator` captures `IServiceProvider`, and resolving EF Core-backed handlers from a root singleton provider would fail with a captive-dependency error.
+
+#### 4. Reflection `MiniMediator` vs Production `Mediator.SourceGenerator` (T32)
+Writing `MiniMediator` reveals both *how* mediator libraries dispatch messages and *why* reflection-based dispatch has real costs at scale. In T32 we switched production code to **`Mediator.Abstractions` + `Mediator.SourceGenerator` (v3.0.2)**:
+
+| Dimension | `MiniMediator` (Reflection) | `Mediator.SourceGenerator` (Production) |
+|---|---|---|
+| **Dispatch mechanism** | Runtime `MakeGenericType` + `MethodInfo.Invoke` | Compile-time Roslyn-generated strongly typed dispatch & switch tables |
+| **Allocations & return type** | `Task<TResponse>` + `object[]` args array per call | `ValueTask<TResponse>` (zero heap `Task` allocation on synchronous / L1 cache hits), no argument boxing |
+| **Exception fidelity** | Synchronous throws inside `Invoke` get wrapped in `TargetInvocationException` | Direct method calls — clean stack traces, no reflection wrapper exceptions |
+| **Native AOT & IL Trimming** | Unsafe — dynamic `MakeGenericType` and assembly scanning can break under trimming | Fully AOT- and trimming-friendly (all types wired statically at compile time) |
+| **Error discovery** | Missing handler fails at runtime (`InvalidOperationException`) | Missing/ambiguous handlers caught at compile time via source generator diagnostics |
+| **CQRS & pipeline support** | Basic `IRequest<T>` only | First-class `ICommand<T>`/`IBaseCommand`, `IQuery<T>`, `INotification` fan-out (`IPublisher`), and typed `IPipelineBehavior<,>` chains |
+
+**Trade-off:** Source generation introduces a small compile-time codegen step and requires keeping `Mediator.Abstractions` and `Mediator.SourceGenerator` versions aligned, while generated files are less obvious until inspected. Building `MiniMediator` first turned the source generator from a black box into a clear compile-time optimization of the exact same pattern.
+
+---
+
+### T34 · Fast Read Side (Bypassing Change Tracking & Aggregate Hydration)
+
+CQRS separates **write commands** (`CreateBookingCommand`, `CancelBookingCommand`, `UpdateHotelCommand`, etc., which load full tracked aggregates, enforce invariants, and return only `Result<Guid>`/`Result`) from **read queries** (`SearchHotelsQuery`, `GetHotelByIdQuery`, `GetAllHotelsQuery`, `GetRoomTypesQuery`, `GetBookingByIdQuery`).
+
+- **Dedicated Read Ports:** Queries depend on `IHotelReadRepository` and `IBookingReadRepository` instead of write-side aggregate repositories (`IHotelRepository`, `IBookingRepository`).
+- **Before (V3 — Shared Write Model on Reads):**
+  - Read endpoints loaded tracked EF Core aggregate graphs (`Include(h => h.RoomTypes)`), instantiated domain entities, value objects (`Address`, `Money`, `DateRange`, `Email`), and strongly typed IDs.
+  - EF Core allocated identity-map entries and original-value change-tracking snapshots for every materialized row, even though the request never called `SaveChangesAsync`.
+  - Queries transferred all table columns over the wire and mapped aggregates into DTOs in C#, inflating CPU time, allocations, and GC pressure on hot endpoints like hotel search.
+- **After (V4 — `AsNoTracking` Direct SQL Projections + `hotel_stats`):**
+  - Read repositories run `.AsNoTracking()` queries with `.Select(...)` projections straight into flat, UI-shaped DTOs (`HotelResponse`, `HotelSearchItemResponse`, `RoomTypeResponse`, `BookingResponse`, `BookingNotificationData`).
+  - EF Core generates narrower SQL `SELECT` lists containing only the columns required by the response, skips snapshot tracking entirely, and avoids allocating domain aggregates or value objects on the read path.
+  - **Denormalized `hotel_stats` Read Table:** `IHotelStatsStore` + `UpdateHotelStatsHandler` (listening to `BookingCreatedNotification`) atomically increment per-hotel booking count and revenue on write, avoiding expensive live `COUNT(*)`/`SUM(...)` aggregations across the `bookings` table during read/analytics queries.
+  - Combining `AsNoTracking` projections with L1/L2 `HybridCache` on `GetHotelByIdQuery` turns repeated hotel-detail fetches from PostgreSQL round-trips into sub-millisecond in-memory hits.
+
+---
+
+### T35–T40 · Pipeline Behaviors, Minimal APIs (REPR), Domain Events & HybridCache + Redis
+
+#### 1. Pipeline Behavior Ordering (`Program.cs`)
+Every request flowing through `ISender` executes an explicit outer-to-inner pipeline:
+
+```text
+Endpoint (REPR) ─► Mediator ─► LoggingBehavior ─► ValidationBehavior ─► CachingBehavior ─► TransactionBehavior ─► Handler
+```
+
+Why this exact order matters:
+1. **`LoggingBehavior<TRequest, TResponse>` (T36 — Outermost):** Uses `TimeProvider.GetTimestamp()` to time the *entire* request lifecycle (including validation failures and cache hits). Logs only technical metadata — request name, elapsed ms, and `ErrorCode` on `IResult.IsFailure` — never sensitive payloads (guest emails, card numbers, passwords). Emits a warning whenever a request exceeds `500 ms`.
+2. **`ValidationBehavior<TRequest, TResponse>` (T35):** Resolves `IValidator<TRequest>` (FluentValidation) and runs `ValidateAsync` before touching the cache, database, or handler. Invalid requests immediately short-circuit via `ResultFactory.Failure<TResponse>(...)` (`ErrorType.Validation` → `400 Bad Request`), guaranteeing invalid input never reaches business logic or wastes a transaction.
+3. **`CachingBehavior<TRequest, TResponse>` (T40):** Runs *before* `TransactionBehavior` and the handler so cache hits return immediately without ever opening a database connection or transaction.
+4. **`TransactionBehavior<TRequest, TResponse>` (T37 — Innermost):** Opens a database transaction only after validation succeeds and only for write commands.
+
+#### 2. Why `TransactionBehavior` Only Wraps `IBaseCommand`
+`TransactionBehavior` checks `if (message is not IBaseCommand) return await next(message, cancellationToken);`:
+- **Read queries (`IQuery<T>`) never mutate state.** Wrapping reads in explicit `BEGIN` / `COMMIT` transactions adds unnecessary PostgreSQL round-trips, holds connection pool slots longer, and increases MVCC snapshot overhead for zero correctness gain.
+- **Write commands (`ICommand<T>` / `ICommand`, which inherit `IBaseCommand`)** run inside a single `IUnitOfWorkTransaction`. If the handler throws or returns `IResult { IsFailure: true }`, the behavior rolls back automatically; on success it calls `CommitAsync`.
+- **Post-commit domain event safety (T38):** `UnitOfWork` buffers domain events raised by aggregates and only invokes `MediatorDomainEventDispatcher` (`IPublisher.Publish`) **after** `CommitAsync` completes. Independent `INotificationHandler<BookingCreatedNotification>` handlers (`SendConfirmationEmailHandler`, `UpdateHotelStatsHandler`, and lifecycle log handlers) therefore only ever observe committed rows, and each handler catches/logs its own errors so a notification failure never turns a committed booking into a `500` error.
+
+#### 3. Why `CachingBehavior` Never Caches Failures
+In `CachingBehavior<TRequest, TResponse>`, a response is only written to `HybridCache` when `response is Result<TPayload> { IsSuccess: true, Value: not null } success`, and only the unwrapped `TPayload` (not the `Result<>` wrapper) is serialized:
+- **Preventing negative-cache poisoning:** Caching a `404 NotFound`, `409 Conflict`, or transient database error would pin that failure in Redis/memory until TTL expiration — for example, a client querying a hotel milliseconds before it is created would keep getting `404` for 5 minutes even though the hotel now exists.
+- **Clean cached payloads:** Storing raw DTOs (`HotelResponse`) instead of `Result<HotelResponse>` avoids serializer friction with private `Result` constructors and keeps Redis entries human-readable JSON.
+
+#### 4. Minimal APIs & Vertical Slices — REPR Pattern (T32, T39)
+- Replaced fat controllers (`HotelsController`, `BookingsController`) and monolithic services (`HotelService`, `BookingService`) with **Vertical Slices**:
+  - Application slices under `src/BookingHub.Application/Features/{Hotels|Bookings}/{Feature}/{Command|Query, Validator, Handler}.cs`
+  - API endpoints under `src/BookingHub.Api/Features/{Hotels|Bookings}/{Feature}/Endpoint.cs` implementing `IEndpoint`
+- `EndpointExtensions.AddEndpoints()` scans the API assembly for `IEndpoint` classes and `MapEndpoints()` registers every route with explicit OpenAPI tags, summaries, descriptions, and `.Produces*` metadata.
+- `ResultExtensions.ToHttpResult()` maps every domain `Error` (`Validation → 400`, `NotFound → 404`, `Conflict → 409`) to RFC 7807 `ProblemDetails` with `errorCode`.
+
+#### 5. `HybridCache` + Redis (L1 + L2 + Stampede Protection — T40)
+- `Microsoft.Extensions.Caching.Hybrid` (`HybridCache`) layers a fast **L1 in-process memory cache** (`LocalCacheExpiration = 1 min`) over a shared **L2 distributed Redis cache** (`Expiration = 5 min` for `GetHotelByIdQuery` under key `hotel:{id}`).
+- **Stampede protection:** When a popular key expires under concurrent load, `HybridCache` coordinates in-flight requests for the same key so only one caller hits PostgreSQL while concurrent callers share the freshly populated value, eliminating thundering-herd spikes on the database.
+- **Write-through invalidation:** Commands that mutate hotel details or room types (`UpdateHotelCommandHandler`, `DeleteHotelCommandHandler`, `AddRoomTypeCommandHandler`, `ChangeRoomTypePriceCommandHandler`) call `ICacheInvalidator.RemoveAsync(HotelCacheKeys.For(hotelId))` immediately after `SaveChangesAsync`, preventing stale reads across instances.
+- **Graceful degradation:** If `ConnectionStrings:Redis` / `REDIS_URL` is not configured, `HybridCache` still functions seamlessly using its L1 in-memory store.
+
+### What Was Hard / Trade-offs
+- **Command-returns-ID vs HTTP `201` Payload:** Following strict CQRS (T33), `CreateBookingCommand` and `CreateHotelCommand` return `Result<Guid>`, never entities or full read DTOs. Endpoints like `CreateBookingEndpoint` follow up with `GetBookingByIdQuery` to compose the `201 Created` response body — one clean read-after-write round-trip that keeps command handlers completely decoupled from UI response shapes.
+- **Generic Payload Unwrapping in `CachingBehavior`:** Because `IPipelineBehavior<TRequest, TResponse>` sees `TResponse` as `Result<HotelResponse>` rather than `HotelResponse` directly, `CachingBehavior` extracts the inner `TPayload` generic argument to call `HybridCache.GetAsync<TPayload>`/`SetAsync<TPayload>` cleanly without polluting cached entries with `Result<>` wrappers.
+- **CI/CD Split Between Fast PR Gates and Full Merge Runs:** Keeping PR feedback snappy (`Lint & format check` with `-warnaserror` + `dotnet format analyzers`, Unit tests, non-E2E Integration tests, Angular/Vitest, and Docker `< 250 MiB` gate) while reserving E2E tests (`Category=E2E`), Cobertura code coverage reporting, automatic GitHub failure issues, and SMTP merge summary emails for merges to `main` balances developer velocity with production confidence.

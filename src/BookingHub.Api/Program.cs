@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
-using BookingHub.Api.Filters;
+using BookingHub.Api.Endpoints;
 using BookingHub.Api.Middleware;
 using BookingHub.Application;
+using BookingHub.Application.Common.Behaviors;
 using BookingHub.Infrastructure;
 using BookingHub.Infrastructure.Data;
+using Mediator;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
@@ -53,14 +55,31 @@ builder.Services.AddProblemDetails(options =>
 });
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
-builder.Services.AddControllers(options =>
-    {
-        options.Filters.Add<ValidationActionFilter>();
-    })
-    .AddJsonOptions(options =>
-    {
-        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
-    });
+builder.Services.AddMediator(options =>
+{
+    // Handlers depend on the scoped DbContext, so the mediator and handlers must be scoped too.
+    options.ServiceLifetime = ServiceLifetime.Scoped;
+    options.Assemblies = [typeof(BookingHub.Application.DependencyInjection).Assembly];
+
+    // Outer-to-inner order: log every request, validate before the handler, cache successful
+    // queries, and wrap only commands in a database transaction.
+    options.PipelineBehaviors =
+    [
+        typeof(LoggingBehavior<,>),
+        typeof(ValidationBehavior<,>),
+        typeof(CachingBehavior<,>),
+        typeof(TransactionBehavior<,>)
+    ];
+});
+
+builder.Services.AddAuthorization();
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+});
+
+builder.Services.AddEndpoints(typeof(Program).Assembly);
 builder.Services.AddOpenApi();
 
 builder.Services.AddHealthChecks()
@@ -152,7 +171,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
     Predicate = check => check.Tags.Contains("ready")
 });
 
-app.MapControllers();
+app.MapEndpoints();
 
 if (hasSpa)
 {

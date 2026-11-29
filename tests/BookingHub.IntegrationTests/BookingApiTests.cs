@@ -4,7 +4,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using BookingHub.Application.Dtos;
 using BookingHub.Domain.Entities;
+using BookingHub.Infrastructure.Data;
+using BookingHub.Infrastructure.Data.ReadModels;
+using DotNet.Testcontainers.Containers;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 
 namespace BookingHub.IntegrationTests;
@@ -446,6 +451,162 @@ public sealed class BookingApiTests(BookingApiFactory factory) : IClassFixture<B
             await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(JsonOptions);
         problem.ShouldNotBeNull();
         problem.Errors.ShouldContainKey("CheckOut");
+    }
+
+    [Fact]
+    public async Task CreateBooking_UpdatesHotelStatsReadTable()
+    {
+        string city = $"StatsCity-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+        RoomTypeResponse roomType = await CreateRoomTypeAsync(hotel.Id, pricePerNight: 150.00m, count: 3);
+
+        DateOnly checkIn1 = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 10);
+        DateOnly checkOut1 = checkIn1.AddDays(2); // 2 weekday nights = 300.00
+        HttpResponseMessage booking1Response = await PostBookingAsync(roomType.Id, checkIn1, checkOut1, guests: 2);
+        booking1Response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse booking1 = (await booking1Response.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+
+        DateOnly checkIn2 = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 17);
+        DateOnly checkOut2 = checkIn2.AddDays(3); // 3 weekday nights = 450.00
+        HttpResponseMessage booking2Response = await PostBookingAsync(roomType.Id, checkIn2, checkOut2, guests: 2);
+        booking2Response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse booking2 = (await booking2Response.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+
+        using IServiceScope scope = factory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        HotelStats? stats = await dbContext.HotelStats
+            .AsNoTracking()
+            .SingleOrDefaultAsync(s => s.HotelId == hotel.Id);
+
+        stats.ShouldNotBeNull();
+        stats.TotalBookings.ShouldBe(2);
+        stats.TotalRevenue.ShouldBe(booking1.TotalPrice + booking2.TotalPrice);
+        stats.HotelName.ShouldBe(hotel.Name);
+        stats.City.ShouldBe(hotel.City);
+        stats.Currency.ShouldBe("USD");
+    }
+
+    [Fact]
+    public async Task GetHotelById_CachesInRedis_AndInvalidatesOnUpdate()
+    {
+        string city = $"CacheCity-{Guid.NewGuid():N}";
+        HotelResponse hotel = await CreateHotelAsync(city);
+
+        // Warm cache via GET /hotels/{id}
+        HttpResponseMessage initialGet = await _client.GetAsync($"/hotels/{hotel.Id}");
+        initialGet.StatusCode.ShouldBe(HttpStatusCode.OK);
+        HotelResponse initialDto = (await initialGet.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+        initialDto.Name.ShouldBe(hotel.Name);
+
+        // Confirm Redis actually holds the distributed L2 cache entry for this hotel.
+        ExecResult redisKeys = await factory.ExecuteRedisCommandAsync("redis-cli", "KEYS", $"*{hotel.Id:D}*");
+        redisKeys.ExitCode.ShouldBe(0L);
+        redisKeys.Stdout.ShouldContain(hotel.Id.ToString("D"));
+
+        // Bypass the API and mutate Postgres directly to prove GET /hotels/{id} is served from cache.
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            string directMutation = $"Bypassed-{Guid.NewGuid():N}";
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"""UPDATE hotels SET "Name" = {directMutation} WHERE "Id" = {hotel.Id}""");
+        }
+
+        HttpResponseMessage cachedGet = await _client.GetAsync($"/hotels/{hotel.Id}");
+        cachedGet.StatusCode.ShouldBe(HttpStatusCode.OK);
+        HotelResponse cachedDto = (await cachedGet.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+        cachedDto.Name.ShouldBe(hotel.Name);
+
+        // Update via PUT /hotels/{id} -> invalidates HybridCache (L1 + Redis L2).
+        string updatedName = $"Invalidated-{Guid.NewGuid():N}";
+        HttpResponseMessage updateResponse = await _client.PutAsJsonAsync($"/hotels/{hotel.Id}", new
+        {
+            name = updatedName,
+            city = hotel.City,
+            address = hotel.Address,
+            stars = 5,
+            description = "Cache invalidated via PUT"
+        });
+        updateResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        HttpResponseMessage afterUpdateGet = await _client.GetAsync($"/hotels/{hotel.Id}");
+        afterUpdateGet.StatusCode.ShouldBe(HttpStatusCode.OK);
+        HotelResponse refreshedDto = (await afterUpdateGet.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+        refreshedDto.Name.ShouldBe(updatedName);
+        refreshedDto.Stars.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task MinimalApiEndpoints_ExposeOpenApiMetadata_AndExactStatusCodes()
+    {
+        HttpResponseMessage openApiResponse = await _client.GetAsync("/openapi/v1.json");
+        openApiResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        using JsonDocument doc = JsonDocument.Parse(await openApiResponse.Content.ReadAsStringAsync());
+        JsonElement paths = doc.RootElement.GetProperty("paths");
+        paths.TryGetProperty("/hotels", out _).ShouldBeTrue();
+        paths.TryGetProperty("/hotels/{id}", out _).ShouldBeTrue();
+        paths.TryGetProperty("/hotels/search", out _).ShouldBeTrue();
+        paths.TryGetProperty("/hotels/{id}/room-types", out _).ShouldBeTrue();
+        paths.TryGetProperty("/hotels/{id}/room-types/{roomTypeId}/price", out _).ShouldBeTrue();
+        paths.TryGetProperty("/bookings", out _).ShouldBeTrue();
+        paths.TryGetProperty("/bookings/{id}", out _).ShouldBeTrue();
+        paths.TryGetProperty("/bookings/{id}/cancel", out _).ShouldBeTrue();
+        paths.TryGetProperty("/bookings/{id}/complete", out _).ShouldBeTrue();
+
+        // 201 Created + Location header on POST /hotels
+        HttpResponseMessage createHotel = await _client.PostAsJsonAsync("/hotels", new
+        {
+            name = $"Meta Hotel {Guid.NewGuid():N}",
+            city = $"MetaCity-{Guid.NewGuid():N}",
+            address = "1 Metadata Way",
+            stars = 4,
+            description = "OpenAPI status check"
+        });
+        createHotel.StatusCode.ShouldBe(HttpStatusCode.Created);
+        HotelResponse hotel = (await createHotel.Content.ReadFromJsonAsync<HotelResponse>(JsonOptions))!;
+        createHotel.Headers.Location.ShouldNotBeNull();
+        createHotel.Headers.Location.OriginalString.ShouldBe($"/hotels/{hotel.Id}");
+
+        // 200 OK on GET /hotels/{id}
+        (await _client.GetAsync($"/hotels/{hotel.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // 201 Created + Location header on POST /hotels/{id}/room-types and POST /bookings
+        HttpResponseMessage createRoomType = await _client.PostAsJsonAsync($"/hotels/{hotel.Id}/room-types", new
+        {
+            name = "Standard",
+            capacity = 2,
+            pricePerNight = 110.00m,
+            count = 1
+        });
+        createRoomType.StatusCode.ShouldBe(HttpStatusCode.Created);
+        createRoomType.Headers.Location.ShouldNotBeNull();
+        createRoomType.Headers.Location.OriginalString.ShouldBe($"/hotels/{hotel.Id}/room-types");
+        RoomTypeResponse roomType = (await createRoomType.Content.ReadFromJsonAsync<RoomTypeResponse>(JsonOptions))!;
+
+        DateOnly checkIn = NextDayOfWeek(DayOfWeek.Monday, minDaysAhead: 12);
+        HttpResponseMessage createBooking = await PostBookingAsync(roomType.Id, checkIn, checkIn.AddDays(2), guests: 1);
+        createBooking.StatusCode.ShouldBe(HttpStatusCode.Created);
+        BookingResponse booking = (await createBooking.Content.ReadFromJsonAsync<BookingResponse>(JsonOptions))!;
+        createBooking.Headers.Location.ShouldNotBeNull();
+        createBooking.Headers.Location.OriginalString.ShouldBe($"/bookings/{booking.Id}");
+
+        // 400 BadRequest, 404 NotFound, 409 Conflict, 204 NoContent
+        HttpResponseMessage badRequest = await _client.PostAsJsonAsync("/hotels", new
+        {
+            name = "",
+            city = "Cairo",
+            address = "1 St",
+            stars = 9
+        });
+        badRequest.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        (await _client.GetAsync($"/hotels/{Guid.NewGuid()}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await _client.DeleteAsync($"/hotels/{hotel.Id}")).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        HotelResponse deletable = await CreateHotelAsync($"DelMeta-{Guid.NewGuid():N}");
+        (await _client.DeleteAsync($"/hotels/{deletable.Id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }
 
     private static DateOnly NextDayOfWeek(DayOfWeek targetDay, int minDaysAhead = 7)

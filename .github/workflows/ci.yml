@@ -1,20 +1,94 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  lint:
+    name: Lint & format check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/BookingHub.Web/package-lock.json
+
+      - name: Restore .NET dependencies
+        run: dotnet restore BookingHub.sln
+
+      - name: .NET strict build lint (-warnaserror)
+        id: dotnet_build_lint
+        run: dotnet build BookingHub.sln --no-restore --configuration Release -warnaserror
+
+      - name: .NET analyzer check (dotnet format analyzers)
+        id: dotnet_analyzers
+        run: dotnet format analyzers BookingHub.sln --no-restore --verify-no-changes --severity error
+
+      - name: Install frontend dependencies
+        working-directory: src/BookingHub.Web
+        run: npm ci
+
+      - name: Frontend build check
+        id: frontend_lint_build
+        working-directory: src/BookingHub.Web
+        run: npm run build
+
+      - name: Write lint summary
+        if: always()
+        shell: bash
+        env:
+          BUILD_LINT_OUTCOME: ${{ steps.dotnet_build_lint.outcome }}
+          ANALYZER_OUTCOME: ${{ steps.dotnet_analyzers.outcome }}
+          FRONTEND_OUTCOME: ${{ steps.frontend_lint_build.outcome }}
+        run: |
+          {
+            echo "## Lint & Format Check"
+            echo ""
+            echo "| Check | Outcome |"
+            echo "|---|---|"
+            echo "| .NET strict build (\`-warnaserror\`) | \`${BUILD_LINT_OUTCOME}\` |"
+            echo "| .NET analyzers (\`dotnet format analyzers --severity error\`) | \`${ANALYZER_OUTCOME}\` |"
+            echo "| Frontend build (\`npm run build\`) | \`${FRONTEND_OUTCOME}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-test:
     name: Build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -39,19 +113,180 @@ jobs:
       - name: Build
         run: dotnet build BookingHub.sln --no-restore --configuration Release
 
-      - name: Unit tests
+      - name: Unit tests (with code coverage)
         run: >
           dotnet test tests/BookingHub.UnitTests/BookingHub.UnitTests.csproj
           --no-build --configuration Release
+          --collect:"XPlat Code Coverage"
           --logger "trx;LogFileName=unit-tests.trx"
           --results-directory TestResults
 
-      - name: Integration tests (Testcontainers + PostgreSQL)
+      - name: Integration tests (Testcontainers PostgreSQL + Redis)
         run: >
           dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj
           --no-build --configuration Release
+          --filter "Category!=E2E"
           --logger "trx;LogFileName=integration-tests.trx"
           --results-directory TestResults
+
+      - name: End-to-End (E2E) tests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >
+          dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj
+          --no-build --configuration Release
+          --filter "Category=E2E"
+          --logger "trx;LogFileName=e2e-tests.trx"
+          --results-directory TestResults
+
+      - name: Summarize test results
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          trx_files = sorted(glob.glob("TestResults/**/*.trx", recursive=True))
+
+          lines = ["## .NET Test Results", ""]
+          if not trx_files:
+              lines.append("_No TRX test result files were produced._")
+          else:
+              lines.append("| Suite | Outcome | Total | Passed | Failed | Skipped |")
+              lines.append("|---|---|---:|---:|---:|---:|")
+
+              failed_tests = []
+              total_all = passed_all = failed_all = skipped_all = 0
+
+              for path in trx_files:
+                  name = os.path.basename(path)
+                  try:
+                      tree = ET.parse(path)
+                  except ET.ParseError:
+                      lines.append(f"| `{name}` | ParseError | 0 | 0 | 0 | 0 |")
+                      continue
+                  root = tree.getroot()
+
+                  outcome = "Unknown"
+                  total = passed = failed = skipped = 0
+
+                  for elem in root.iter():
+                      tag = elem.tag.split("}")[-1]
+                      if tag == "ResultSummary":
+                          outcome = elem.attrib.get("outcome", "Unknown")
+                      elif tag == "Counters":
+                          total = int(elem.attrib.get("total", "0"))
+                          passed = int(elem.attrib.get("passed", "0"))
+                          failed = int(elem.attrib.get("failed", "0")) + int(elem.attrib.get("error", "0"))
+                          skipped = int(elem.attrib.get("notExecuted", "0"))
+                      elif tag == "UnitTestResult" and elem.attrib.get("outcome") == "Failed":
+                          failed_tests.append((name, elem.attrib.get("testName", "Unknown")))
+
+                  total_all += total
+                  passed_all += passed
+                  failed_all += failed
+                  skipped_all += skipped
+                  lines.append(f"| `{name}` | {outcome} | {total} | {passed} | {failed} | {skipped} |")
+
+              overall = "Passed" if failed_all == 0 else "Failed"
+              lines.append(f"| **Total** | **{overall}** | **{total_all}** | **{passed_all}** | **{failed_all}** | **{skipped_all}** |")
+
+              if failed_tests:
+                  lines.append("")
+                  lines.append("### Failed Tests")
+                  for suite, test_name in failed_tests[:25]:
+                      lines.append(f"- `{suite}`: `{test_name}`")
+                  if len(failed_tests) > 25:
+                      lines.append(f"- ... and {len(failed_tests) - 25} more")
+
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n\n")
+          PY
+
+      - name: Generate code coverage report
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import shutil
+          import xml.etree.ElementTree as ET
+
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          cov_files = sorted(glob.glob("TestResults/**/coverage.cobertura.xml", recursive=True))
+
+          os.makedirs("CoverageReport", exist_ok=True)
+
+          if not cov_files:
+              md = "## Code Coverage Report\n\n_No `coverage.cobertura.xml` file was found._\n"
+              with open("CoverageReport/coverage-summary.md", "w", encoding="utf-8") as fh:
+                  fh.write(md)
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(md + "\n")
+              raise SystemExit(0)
+
+          # Copy all raw Cobertura reports into CoverageReport artifact directory
+          for idx, src in enumerate(cov_files):
+              dest_name = "coverage.cobertura.xml" if idx == 0 else f"coverage-{idx + 1}.cobertura.xml"
+              shutil.copy2(src, os.path.join("CoverageReport", dest_name))
+
+          # Parse primary Cobertura report (Unit Tests)
+          def safe_pct(value):
+              try:
+                  num = float(value)
+                  return 0.0 if num != num else num * 100.0
+              except (TypeError, ValueError):
+                  return 0.0
+
+          tree = ET.parse(cov_files[0])
+          root = tree.getroot()
+
+          total_lines_covered = int(root.attrib.get("lines-covered", "0"))
+          total_lines_valid = int(root.attrib.get("lines-valid", "0"))
+          total_branches_covered = int(root.attrib.get("branches-covered", "0"))
+          total_branches_valid = int(root.attrib.get("branches-valid", "0"))
+          total_line_rate = safe_pct(root.attrib.get("line-rate", "0"))
+          total_branch_rate = safe_pct(root.attrib.get("branch-rate", "0"))
+
+          rows = []
+          packages_elem = root.find("packages")
+          if packages_elem is not None:
+              for pkg in sorted(packages_elem.findall("package"), key=lambda p: p.attrib.get("name", "")):
+                  pkg_name = pkg.attrib.get("name", "Unknown")
+                  line_rate = safe_pct(pkg.attrib.get("line-rate", "0"))
+                  branch_rate = safe_pct(pkg.attrib.get("branch-rate", "0"))
+
+                  pkg_lines_valid = 0
+                  pkg_lines_covered = 0
+                  for line_elem in pkg.findall(".//lines/line"):
+                      pkg_lines_valid += 1
+                      if int(line_elem.attrib.get("hits", "0")) > 0:
+                          pkg_lines_covered += 1
+
+                  rows.append(
+                      f"| `{pkg_name}` | {line_rate:.1f}% ({pkg_lines_covered}/{pkg_lines_valid}) | {branch_rate:.1f}% |"
+                  )
+
+          md_lines = [
+              "## Code Coverage Report",
+              "",
+              "| Assembly | Line Coverage | Branch Coverage |",
+              "|---|---:|---:|",
+          ]
+          md_lines.extend(rows)
+          md_lines.append(
+              f"| **Total** | **{total_line_rate:.1f}% ({total_lines_covered}/{total_lines_valid})** | **{total_branch_rate:.1f}% ({total_branches_covered}/{total_branches_valid})** |"
+          )
+
+          report_md = "\n".join(md_lines) + "\n"
+          with open("CoverageReport/coverage-summary.md", "w", encoding="utf-8") as fh:
+              fh.write(report_md)
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write(report_md + "\n")
+          PY
 
       - name: Upload test results
         if: always()
@@ -59,6 +294,14 @@ jobs:
         with:
           name: test-results
           path: TestResults
+          if-no-files-found: ignore
+
+      - name: Upload coverage report
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: CoverageReport
           if-no-files-found: ignore
 
   frontend:
@@ -85,10 +328,28 @@ jobs:
         run: npm ci
 
       - name: Build Angular app
+        id: build
         run: npm run build
 
       - name: Run unit tests
+        id: test
         run: npm test -- --watch=false
+
+      - name: Write frontend summary
+        if: always()
+        shell: bash
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+        run: |
+          {
+            echo "## Frontend Build & Test"
+            echo ""
+            echo "| Step | Outcome |"
+            echo "|---|---|"
+            echo "| Angular build (\`npm run build\`) | \`${BUILD_OUTCOME}\` |"
+            echo "| Vitest unit tests (\`npm test -- --watch=false\`) | \`${TEST_OUTCOME}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   docker:
     name: Docker image
@@ -103,11 +364,507 @@ jobs:
       - name: Build API image
         run: docker build --tag bookinghub-api:ci .
 
-      - name: Check image size (must be under 250 MB)
+      - name: Check image size (must be under 250 MiB)
+        shell: bash
         run: |
           size="$(docker image inspect bookinghub-api:ci --format '{{.Size}}')"
-          echo "Image size: ${size} bytes"
-          if [ "${size}" -ge 262144000 ]; then
-            echo "::error::Image is ${size} bytes, which is not below 250 MiB."
+          limit_bytes=262144000
+          size_mib="$(awk "BEGIN { printf \"%.2f\", ${size} / 1048576 }")"
+          echo "Image size: ${size} bytes (${size_mib} MiB)"
+
+          status="PASS"
+          if [ "${size}" -ge "${limit_bytes}" ]; then
+            status="FAIL"
+          fi
+
+          {
+            echo "## Docker Image Size Gate"
+            echo ""
+            echo "| Image | Size (MiB) | Size (bytes) | Limit | Status |"
+            echo "|---|---:|---:|---:|---|"
+            echo "| \`bookinghub-api:ci\` | ${size_mib} MiB | ${size} | < 250 MiB (${limit_bytes} bytes) | **${status}** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${size}" -ge "${limit_bytes}" ]; then
+            echo "::error::Image is ${size} bytes (${size_mib} MiB), which is not below 250 MiB."
             exit 1
           fi
+
+  create-issue-on-failure:
+    name: Create issue on test failure
+    runs-on: ubuntu-latest
+    needs: [build-test, frontend, docker]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.build-test.result == 'failure' || needs.frontend.result == 'failure' || needs.docker.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Open GitHub Issue for main CI failure
+        uses: actions/github-script@v7
+        env:
+          BUILD_TEST_RESULT: ${{ needs.build-test.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          DOCKER_RESULT: ${{ needs.docker.result }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const sha = context.sha;
+            const shortSha = sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+
+            const jobStatuses = [
+              { id: 'build-test', name: 'Build and test (Unit + Integration + E2E)', result: process.env.BUILD_TEST_RESULT },
+              { id: 'frontend', name: 'Frontend build and test', result: process.env.FRONTEND_RESULT },
+              { id: 'docker', name: 'Docker image', result: process.env.DOCKER_RESULT },
+            ];
+
+            const failedJobs = jobStatuses.filter(j => j.result === 'failure');
+
+            let commitMessage = context.payload.head_commit?.message || '(commit message unavailable)';
+            let commitAuthor = context.payload.head_commit?.author?.name || context.actor;
+            let commitUrl = `${context.serverUrl}/${owner}/${repo}/commit/${sha}`;
+
+            try {
+              const { data: commit } = await github.rest.repos.getCommit({ owner, repo, ref: sha });
+              commitMessage = commit.commit?.message || commitMessage;
+              commitAuthor = commit.author?.login
+                ? `${commit.commit?.author?.name || commit.author.login} (@${commit.author.login})`
+                : (commit.commit?.author?.name || commitAuthor);
+              commitUrl = commit.html_url || commitUrl;
+            } catch (err) {
+              core.warning(`Could not fetch commit details via REST API: ${err.message}`);
+            }
+
+            const title = `[CI Failure] Main build failed on ${shortSha}`;
+            const statusRows = jobStatuses
+              .map(j => `| \`${j.id}\` (${j.name}) | \`${j.result}\` |`)
+              .join('\n');
+
+            const body = [
+              `## Automated CI Failure Report`,
+              ``,
+              `The \`main\` branch CI pipeline failed on commit [\`${shortSha}\`](${commitUrl}).`,
+              ``,
+              `### Failed Jobs`,
+              ...failedJobs.map(j => `- **\`${j.id}\`** — ${j.name}`),
+              ``,
+              `### All Job Statuses`,
+              `| Job | Result |`,
+              `|---|---|`,
+              statusRows,
+              ``,
+              `### Commit Details`,
+              `- **Commit:** [\`${sha}\`](${commitUrl})`,
+              `- **Author:** ${commitAuthor}`,
+              `- **Workflow Run:** [View Failed Run #${context.runNumber}](${runUrl})`,
+              ``,
+              `#### Commit Message`,
+              `\`\`\``,
+              commitMessage,
+              `\`\`\``,
+            ].join('\n');
+
+            const existing = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              per_page: 50,
+            });
+
+            const match = existing.data.find(issue => issue.title === title && !issue.pull_request);
+            let issueUrl;
+
+            if (match) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: match.number,
+                body: `CI failed again on re-run: [Run #${context.runNumber}](${runUrl}).\n\nFailed jobs: ${failedJobs.map(j => `\`${j.id}\``).join(', ')}`,
+              });
+              issueUrl = match.html_url;
+              core.info(`Updated existing open issue #${match.number}: ${issueUrl}`);
+            } else {
+              const { data: issue } = await github.rest.issues.create({
+                owner,
+                repo,
+                title,
+                body,
+                labels: ['bug'],
+              });
+              issueUrl = issue.html_url;
+              core.info(`Created issue #${issue.number}: ${issueUrl}`);
+            }
+
+            await core.summary
+              .addHeading('Failure Issue Logged', 2)
+              .addRaw(`Automatically tracked CI failure at ${issueUrl}\n`)
+              .write();
+
+  notify-on-merge:
+    name: Email notification on merge
+    runs-on: ubuntu-latest
+    needs: [build-test, frontend, docker]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Collect merged PR and commit metadata
+        id: metadata
+        uses: actions/github-script@v7
+        env:
+          BUILD_TEST_RESULT: ${{ needs.build-test.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          DOCKER_RESULT: ${{ needs.docker.result }}
+          METADATA_FILE: ${{ runner.temp }}/merge-metadata.json
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const sha = context.sha;
+            const shortSha = sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const commitUrl = `${context.serverUrl}/${owner}/${repo}/commit/${sha}`;
+
+            const buildTestResult = process.env.BUILD_TEST_RESULT;
+            const frontendResult = process.env.FRONTEND_RESULT;
+            const dockerResult = process.env.DOCKER_RESULT;
+
+            const allPassed =
+              buildTestResult === 'success' &&
+              frontendResult === 'success' &&
+              dockerResult === 'success';
+            const ciStatus = allPassed ? 'PASSED' : 'FAILED';
+
+            let branchName = context.ref.replace(/^refs\/heads\//, '');
+            let prTitle = '';
+            let prBody = '';
+            let prUrl = commitUrl;
+            let prNumber = null;
+            let author = context.actor;
+            let changedFiles = [];
+
+            // 1. Query GET /repos/{owner}/{repo}/commits/{sha}/pulls
+            let mergedPr = null;
+            try {
+              const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner,
+                repo,
+                commit_sha: sha,
+              });
+              mergedPr = pulls.find(pr => pr.merged_at) || pulls[0] || null;
+              if (mergedPr) {
+                branchName = mergedPr.head?.ref || branchName;
+                prTitle = mergedPr.title || '';
+                prBody = mergedPr.body || '';
+                prUrl = mergedPr.html_url || commitUrl;
+                prNumber = mergedPr.number;
+                author = mergedPr.user?.login || author;
+              }
+            } catch (err) {
+              core.warning(`Could not query associated pull requests: ${err.message}`);
+            }
+
+            // 2. Query GET /repos/{owner}/{repo}/commits/{sha}
+            try {
+              const { data: commit } = await github.rest.repos.getCommit({
+                owner,
+                repo,
+                ref: sha,
+              });
+
+              const fullMsg = commit.commit?.message || '';
+              const [firstLine, ...restLines] = fullMsg.split('\n');
+
+              if (!prTitle) {
+                prTitle = firstLine || `Push to ${branchName} (${shortSha})`;
+              }
+              if (!prBody && !mergedPr) {
+                prBody = restLines.join('\n').trim();
+              }
+              if (!mergedPr) {
+                author = commit.author?.login || commit.commit?.author?.name || author;
+              }
+
+              changedFiles = (commit.files || []).map(f => ({
+                filename: f.filename,
+                status: f.status,
+                additions: f.additions || 0,
+                deletions: f.deletions || 0,
+              }));
+            } catch (err) {
+              core.warning(`Could not query commit details: ${err.message}`);
+              const fallbackMsg = context.payload.head_commit?.message || `Push to ${branchName} (${shortSha})`;
+              const [firstLine, ...restLines] = fallbackMsg.split('\n');
+              if (!prTitle) prTitle = firstLine;
+              if (!prBody) prBody = restLines.join('\n').trim();
+            }
+
+            // If associated PR had more files than the single commit endpoint returned, fetch full PR file list
+            if (mergedPr && mergedPr.changed_files && changedFiles.length < mergedPr.changed_files) {
+              try {
+                const prFiles = await github.paginate(github.rest.pulls.listFiles, {
+                  owner,
+                  repo,
+                  pull_number: mergedPr.number,
+                  per_page: 100,
+                });
+                changedFiles = prFiles.map(f => ({
+                  filename: f.filename,
+                  status: f.status,
+                  additions: f.additions || 0,
+                  deletions: f.deletions || 0,
+                }));
+              } catch (err) {
+                core.warning(`Could not paginate PR files; keeping commit file list: ${err.message}`);
+              }
+            }
+
+            const payload = {
+              repository: `${owner}/${repo}`,
+              sha,
+              short_sha: shortSha,
+              branch_name: branchName,
+              pr_number: prNumber,
+              pr_title: prTitle,
+              pr_body: prBody,
+              pr_url: prUrl,
+              commit_url: commitUrl,
+              run_url: runUrl,
+              run_number: context.runNumber,
+              author,
+              ci_status: ciStatus,
+              jobs: {
+                build_test: buildTestResult,
+                frontend: frontendResult,
+                docker: dockerResult,
+              },
+              changed_files: changedFiles,
+            };
+
+            fs.writeFileSync(process.env.METADATA_FILE, JSON.stringify(payload, null, 2), 'utf8');
+
+            const changedFilesSummary = changedFiles
+              .map(f => `${f.status}: ${f.filename} (+${f.additions}/-${f.deletions})`)
+              .join('\n');
+
+            core.setOutput('branch_name', branchName);
+            core.setOutput('pr_title', prTitle);
+            core.setOutput('pr_body', prBody);
+            core.setOutput('author', author);
+            core.setOutput('changed_files', changedFilesSummary);
+            core.setOutput('ci_status', ciStatus);
+
+      - name: Send merge email notification via SMTP
+        shell: bash
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST || 'smtp.gmail.com' }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT || '587' }}
+          METADATA_FILE: ${{ runner.temp }}/merge-metadata.json
+        run: |
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import smtplib
+          import ssl
+          import sys
+          from email.mime.multipart import MIMEMultipart
+          from email.mime.text import MIMEText
+
+          email_user = os.environ.get("EMAIL_USER", "").strip()
+          email_pass = os.environ.get("EMAIL_PASS", "").strip()
+          notify_email = os.environ.get("NOTIFY_EMAIL", "").strip()
+          smtp_host = (os.environ.get("SMTP_HOST") or "smtp.gmail.com").strip()
+          smtp_port = int((os.environ.get("SMTP_PORT") or "587").strip())
+          metadata_file = os.environ["METADATA_FILE"]
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          missing = []
+          if not email_user:
+              missing.append("EMAIL_USER")
+          if not email_pass:
+              missing.append("EMAIL_PASS")
+          if not notify_email:
+              missing.append("NOTIFY_EMAIL")
+
+          if missing:
+              missing_str = ", ".join(missing)
+              print(
+                  f"::warning::Merge email notification skipped — missing repository secret(s): {missing_str}. "
+                  "Configure them under Settings -> Secrets and variables -> Actions."
+              )
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as fh:
+                      fh.write(
+                          "## Merge Email Notification\n\n"
+                          f"Skipped because secret(s) `{missing_str}` are not configured yet.\n"
+                      )
+              sys.exit(0)
+
+          with open(metadata_file, "r", encoding="utf-8") as fh:
+              data = json.load(fh)
+
+          recipients = [addr.strip() for addr in notify_email.split(",") if addr.strip()]
+          if not recipients:
+              print("::warning::NOTIFY_EMAIL did not contain any valid recipient addresses. Skipping email.")
+              sys.exit(0)
+
+          repo = data["repository"]
+          branch = data["branch_name"]
+          pr_number = data.get("pr_number")
+          pr_title = data["pr_title"]
+          pr_body = data.get("pr_body") or "(No description provided)"
+          pr_url = data["pr_url"]
+          commit_url = data["commit_url"]
+          run_url = data["run_url"]
+          short_sha = data["short_sha"]
+          author = data["author"]
+          ci_status = data["ci_status"]
+          jobs = data["jobs"]
+          files = data["changed_files"]
+
+          pr_label = f"PR #{pr_number}" if pr_number else f"Commit {short_sha}"
+          subject = f"[{repo}] [{ci_status}] Merged to main: {pr_title} ({branch})"
+
+          # Plain-text body
+          file_lines_txt = (
+              [f"  - [{f['status']}] {f['filename']} (+{f['additions']} / -{f['deletions']})" for f in files]
+              if files
+              else ["  - (No changed files reported)"]
+          )
+
+          text_body = "\n".join([
+              f"BookingHub Merge Notification ({repo})",
+              "=" * 60,
+              f"CI Full Suite Status : {ci_status}",
+              f"Merged Branch        : {branch}",
+              f"PR / Commit          : {pr_label} — {pr_title}",
+              f"Author               : {author}",
+              "",
+              "CI Job Breakdown:",
+              f"  - Build and test (Unit, Integration, E2E, Coverage): {jobs['build_test']}",
+              f"  - Frontend build and test                          : {jobs['frontend']}",
+              f"  - Docker image (< 250 MiB)                         : {jobs['docker']}",
+              "",
+              "Description:",
+              pr_body,
+              "",
+              f"Changed Files ({len(files)}):",
+              *file_lines_txt,
+              "",
+              "Links:",
+              f"  - PR / Commit : {pr_url}",
+              f"  - Commit      : {commit_url}",
+              f"  - CI Run      : {run_url}",
+          ])
+
+          # HTML body
+          status_bg = "#1a7f37" if ci_status == "PASSED" else "#cf222e"
+          esc = html.escape
+
+          def badge(result: str) -> str:
+              color = "#1a7f37" if result == "success" else ("#cf222e" if result == "failure" else "#6e7781")
+              return (
+                  f'<span style="display:inline-block;padding:2px 8px;border-radius:12px;'
+                  f'background:{color};color:#ffffff;font-size:12px;font-weight:600;">{esc(result)}</span>'
+              )
+
+          if files:
+              file_rows_html = "\n".join(
+                  f"<tr>"
+                  f"<td style='padding:6px 10px;border-bottom:1px solid #d0d7de;font-family:monospace;font-size:13px;'>{esc(f['filename'])}</td>"
+                  f"<td style='padding:6px 10px;border-bottom:1px solid #d0d7de;font-size:13px;'>{esc(f['status'])}</td>"
+                  f"<td style='padding:6px 10px;border-bottom:1px solid #d0d7de;font-family:monospace;font-size:13px;color:#1a7f37;'>+{f['additions']}</td>"
+                  f"<td style='padding:6px 10px;border-bottom:1px solid #d0d7de;font-family:monospace;font-size:13px;color:#cf222e;'>-{f['deletions']}</td>"
+                  f"</tr>"
+                  for f in files
+              )
+          else:
+              file_rows_html = (
+                  "<tr><td colspan='4' style='padding:8px 10px;color:#57606a;'>No changed files reported.</td></tr>"
+              )
+
+          pr_body_html = esc(pr_body).replace("\n", "<br>")
+
+          html_body = f"""<!DOCTYPE html>
+          <html>
+          <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#24292f;background:#f6f8fa;padding:20px;">
+            <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d0d7de;border-radius:8px;overflow:hidden;">
+              <div style="background:{status_bg};color:#ffffff;padding:16px 24px;">
+                <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;opacity:0.9;">{esc(repo)} &bull; Merge to main</div>
+                <h2 style="margin:6px 0 0 0;font-size:20px;">[{esc(ci_status)}] {esc(pr_title)}</h2>
+              </div>
+              <div style="padding:20px 24px;">
+                <table style="width:100%;border-collapse:collapse;margin-bottom:18px;font-size:14px;">
+                  <tr><td style="padding:4px 0;width:150px;color:#57606a;"><strong>Merged Branch</strong></td><td style="padding:4px 0;font-family:monospace;">{esc(branch)}</td></tr>
+                  <tr><td style="padding:4px 0;color:#57606a;"><strong>PR / Commit</strong></td><td style="padding:4px 0;"><a href="{esc(pr_url)}" style="color:#0969da;">{esc(pr_label)}</a> (<code>{esc(short_sha)}</code>)</td></tr>
+                  <tr><td style="padding:4px 0;color:#57606a;"><strong>Author</strong></td><td style="padding:4px 0;">{esc(author)}</td></tr>
+                  <tr><td style="padding:4px 0;color:#57606a;"><strong>CI Workflow Run</strong></td><td style="padding:4px 0;"><a href="{esc(run_url)}" style="color:#0969da;">View Full CI Run #{data['run_number']}</a></td></tr>
+                </table>
+
+                <h3 style="margin:18px 0 8px 0;font-size:15px;border-bottom:1px solid #d0d7de;padding-bottom:6px;">CI Full Test Suite Status</h3>
+                <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:18px;">
+                  <tr><td style="padding:6px 0;">Build and test (Unit, Integration, E2E, Coverage)</td><td style="padding:6px 0;text-align:right;">{badge(jobs['build_test'])}</td></tr>
+                  <tr><td style="padding:6px 0;">Frontend build and test (Angular + Vitest)</td><td style="padding:6px 0;text-align:right;">{badge(jobs['frontend'])}</td></tr>
+                  <tr><td style="padding:6px 0;">Docker image (&lt; 250 MiB gate)</td><td style="padding:6px 0;text-align:right;">{badge(jobs['docker'])}</td></tr>
+                </table>
+
+                <h3 style="margin:18px 0 8px 0;font-size:15px;border-bottom:1px solid #d0d7de;padding-bottom:6px;">PR Description</h3>
+                <div style="background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:12px 14px;font-size:14px;line-height:1.5;margin-bottom:18px;">
+                  {pr_body_html}
+                </div>
+
+                <h3 style="margin:18px 0 8px 0;font-size:15px;border-bottom:1px solid #d0d7de;padding-bottom:6px;">Changed Files ({len(files)})</h3>
+                <table style="width:100%;border-collapse:collapse;">
+                  <thead>
+                    <tr style="background:#f6f8fa;text-align:left;font-size:12px;color:#57606a;">
+                      <th style="padding:6px 10px;border-bottom:1px solid #d0d7de;">File</th>
+                      <th style="padding:6px 10px;border-bottom:1px solid #d0d7de;">Status</th>
+                      <th style="padding:6px 10px;border-bottom:1px solid #d0d7de;">Added</th>
+                      <th style="padding:6px 10px;border-bottom:1px solid #d0d7de;">Removed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {file_rows_html}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </body>
+          </html>"""
+
+          msg = MIMEMultipart("alternative")
+          msg["Subject"] = subject
+          msg["From"] = email_user
+          msg["To"] = ", ".join(recipients)
+          msg.attach(MIMEText(text_body, "plain", "utf-8"))
+          msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+          context = ssl.create_default_context()
+          if smtp_port == 465:
+              with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=30) as server:
+                  server.login(email_user, email_pass)
+                  server.sendmail(email_user, recipients, msg.as_string())
+          else:
+              with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+                  server.ehlo()
+                  server.starttls(context=context)
+                  server.ehlo()
+                  server.login(email_user, email_pass)
+                  server.sendmail(email_user, recipients, msg.as_string())
+
+          print(f"Sent merge notification email to {len(recipients)} recipient(s) via {smtp_host}:{smtp_port}.")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(
+                      "## Merge Email Notification\n\n"
+                      f"Delivered merge summary email for `{branch}` (`{short_sha}`, CI status: **{ci_status}**) "
+                      f"via `{smtp_host}:{smtp_port}`.\n"
+                  )
+          PY
