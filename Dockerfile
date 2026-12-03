@@ -13,15 +13,35 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY ["src/BookingHub.Api/BookingHub.Api.csproj", "src/BookingHub.Api/"]
-COPY ["src/BookingHub.Application/BookingHub.Application.csproj", "src/BookingHub.Application/"]
-COPY ["src/BookingHub.Domain/BookingHub.Domain.csproj", "src/BookingHub.Domain/"]
-COPY ["src/BookingHub.Infrastructure/BookingHub.Infrastructure.csproj", "src/BookingHub.Infrastructure/"]
+COPY ["src/BuildingBlocks/BuildingBlocks.Domain/BuildingBlocks.Domain.csproj", "src/BuildingBlocks/BuildingBlocks.Domain/"]
+COPY ["src/BuildingBlocks/BuildingBlocks.Application/BuildingBlocks.Application.csproj", "src/BuildingBlocks/BuildingBlocks.Application/"]
+COPY ["src/BuildingBlocks/BuildingBlocks.Infrastructure/BuildingBlocks.Infrastructure.csproj", "src/BuildingBlocks/BuildingBlocks.Infrastructure/"]
+COPY ["src/BuildingBlocks/BuildingBlocks.Web/BuildingBlocks.Web.csproj", "src/BuildingBlocks/BuildingBlocks.Web/"]
+COPY ["src/Modules/Catalog/Catalog.Domain/Catalog.Domain.csproj", "src/Modules/Catalog/Catalog.Domain/"]
+COPY ["src/Modules/Catalog/Catalog.Application/Catalog.Application.csproj", "src/Modules/Catalog/Catalog.Application/"]
+COPY ["src/Modules/Catalog/Catalog.Infrastructure/Catalog.Infrastructure.csproj", "src/Modules/Catalog/Catalog.Infrastructure/"]
+COPY ["src/Modules/Catalog/Catalog.Contracts/Catalog.Contracts.csproj", "src/Modules/Catalog/Catalog.Contracts/"]
+COPY ["src/Modules/Catalog/Catalog.Api/Catalog.Api.csproj", "src/Modules/Catalog/Catalog.Api/"]
+COPY ["src/Modules/Booking/Booking.Domain/Booking.Domain.csproj", "src/Modules/Booking/Booking.Domain/"]
+COPY ["src/Modules/Booking/Booking.Application/Booking.Application.csproj", "src/Modules/Booking/Booking.Application/"]
+COPY ["src/Modules/Booking/Booking.Infrastructure/Booking.Infrastructure.csproj", "src/Modules/Booking/Booking.Infrastructure/"]
+COPY ["src/Modules/Booking/Booking.Contracts/Booking.Contracts.csproj", "src/Modules/Booking/Booking.Contracts/"]
+COPY ["src/Modules/Booking/Booking.Api/Booking.Api.csproj", "src/Modules/Booking/Booking.Api/"]
+COPY ["src/Modules/Search/Search.Domain/Search.Domain.csproj", "src/Modules/Search/Search.Domain/"]
+COPY ["src/Modules/Search/Search.Application/Search.Application.csproj", "src/Modules/Search/Search.Application/"]
+COPY ["src/Modules/Search/Search.Infrastructure/Search.Infrastructure.csproj", "src/Modules/Search/Search.Infrastructure/"]
+COPY ["src/Modules/Search/Search.Contracts/Search.Contracts.csproj", "src/Modules/Search/Search.Contracts/"]
+COPY ["src/Modules/Search/Search.Api/Search.Api.csproj", "src/Modules/Search/Search.Api/"]
+COPY ["src/Modules/Notifications/Notifications.Domain/Notifications.Domain.csproj", "src/Modules/Notifications/Notifications.Domain/"]
+COPY ["src/Modules/Notifications/Notifications.Application/Notifications.Application.csproj", "src/Modules/Notifications/Notifications.Application/"]
+COPY ["src/Modules/Notifications/Notifications.Infrastructure/Notifications.Infrastructure.csproj", "src/Modules/Notifications/Notifications.Infrastructure/"]
+COPY ["src/Modules/Notifications/Notifications.Contracts/Notifications.Contracts.csproj", "src/Modules/Notifications/Notifications.Contracts/"]
+COPY ["src/Modules/Notifications/Notifications.Api/Notifications.Api.csproj", "src/Modules/Notifications/Notifications.Api/"]
 RUN dotnet restore "src/BookingHub.Api/BookingHub.Api.csproj"
 
 COPY src/BookingHub.Api/ src/BookingHub.Api/
-COPY src/BookingHub.Application/ src/BookingHub.Application/
-COPY src/BookingHub.Domain/ src/BookingHub.Domain/
-COPY src/BookingHub.Infrastructure/ src/BookingHub.Infrastructure/
+COPY src/BuildingBlocks/ src/BuildingBlocks/
+COPY src/Modules/ src/Modules/
 RUN dotnet publish "src/BookingHub.Api/BookingHub.Api.csproj" \
     --configuration Release \
     --output /app/publish \

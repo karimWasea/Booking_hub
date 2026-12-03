@@ -5,11 +5,43 @@
 A hotel booking backend built progressively from a simple CRUD API (**V1**) through Clean Architecture, DDD, CQRS, and Modular Monolith to Microservices on Kubernetes (**V10**).
 
 - [docs/ROADMAP.md](docs/ROADMAP.md) – the full 10-version, 100-task learning roadmap
+- [docs/architecture/modules.md](docs/architecture/modules.md) – V5 modular monolith boundaries, contracts, schemas & context map
+- [docs/architecture/c4-diagrams.md](docs/architecture/c4-diagrams.md) – C4 Context, Container & Component diagrams
+- [docs/adr/](docs/adr/) – Architecture Decision Records:
+  - [ADR-0001](docs/adr/0001-modular-monolith-architecture.md) (Modular Monolith & 5-project layout)
+  - [ADR-0002](docs/adr/0002-schema-per-module-in-postgresql.md) (Schema-per-module in PostgreSQL)
+  - [ADR-0003](docs/adr/0003-source-generated-mediator-choice.md) (Source-generated Mediator)
+  - [ADR-0004](docs/adr/0004-in-process-integration-event-bus.md) (In-process `IEventBus`)
+  - [ADR-0005](docs/adr/0005-hybridcache-with-redis-l2.md) (`HybridCache` + Redis L2)
+  - [ADR-0006](docs/adr/0006-room-inventory-inside-booking-module.md) (`RoomInventory` inside Booking module)
 - [docs/learning-notes.md](docs/learning-notes.md) – version-by-version notes
 - [docs/ddd/glossary.md](docs/ddd/glossary.md) – ubiquitous language glossary (36 terms)
 - [docs/ddd/event-storming.md](docs/ddd/event-storming.md) – event storming board & bounded context map
 - [docs/repository-and-unit-of-work.md](docs/repository-and-unit-of-work.md) – why (and when) to put repositories on top of EF Core
 - [docs/ci.md](docs/ci.md) – CI/CD workflow, branch protection, and merge email notifications
+
+## V5 – Modular Monolith (Tasks T41–T50)
+
+V5 decomposes the single Clean Architecture codebase into **four isolated modules** inside one deployable ASP.NET Core host (`BookingHub.Api`), each with a strict **5-project physical layout** (`Domain`, `Application`, `Infrastructure`, `Contracts`, `Api`), its own **PostgreSQL schema & migrations history table**, and automated **Architecture Tests** enforced in CI:
+
+```text
+┌───────────────────────────── BookingHub.Api (Host + Angular SPA) ──────────────────────────────┐
+│  Catalog (5 projects) │  Booking (5 projects)  │  Search (5 projects)  │  Notifications (5)    │
+│    schema: catalog    │    schema: booking     │    schema: search     │  schema: notifications│
+│        └──────────── only via *.Contracts + IEventBus (InMemoryEventBus) ───────────┘          │
+│               BuildingBlocks Shared Kernel (Domain · Application · Infrastructure · Web)       │
+└────────────────────────────────────────────┬───────────────────────────────────────────────────┘
+                          PostgreSQL 17 (4 schemas)  +  Redis 7 (HybridCache)
+```
+
+- **Module Design & Boundaries (T41, T42):** [docs/architecture/modules.md](docs/architecture/modules.md) specifies Catalog, Booking, Search, and Notifications. `BookingHub.Api/Program.cs` composes the host via `AddCatalogModule()`, `AddBookingModule()`, `AddSearchModule()`, and `AddNotificationsModule()`.
+- **Catalog & Booking Extraction (T43, T44):** `Catalog` exposes `ICatalogApi` (`GetRoomTypeAsync`, `GetHotelSummaryAsync`, `GetAllHotelSnapshotsAsync`); `Booking` references only `Catalog.Contracts`, stores point-in-time hotel/room snapshots on `booking.bookings`, keeps `RoomInventory` (`xmin` concurrency) atomically inside `Booking` ([ADR-0006](docs/adr/0006-room-inventory-inside-booking-module.md)), and exposes `IBookingApi.HasBookingsForHotelAsync` for hotel-delete protection with zero cross-schema SQL joins.
+- **Schema-per-Module Persistence (T45):** Four independent `DbContext`s (`CatalogDbContext`, `BookingDbContext`, `SearchDbContext`, `NotificationsDbContext`) each configure `HasDefaultSchema(...)` and a dedicated `__EFMigrationsHistory` table inside their own schema, orchestrated by `IModuleMigrationRunner`.
+- **In-Process Integration Events (T46):** `IEventBus` (`InMemoryEventBus` in V5, swappable for RabbitMQ + Outbox in V7) publishes `Hotel*`, `RoomType*`, and `Booking*` integration events from `*.Contracts`. `Search` maintains denormalized `search.hotel_listings`, `search.room_type_listings`, `search.room_availabilities`, and `search.hotel_stats` read models; `Notifications` sends emails and records `notifications.deliveries`.
+- **Architecture Tests (T47):** `BookingHub.ArchitectureTests` (`NetArchTest.Rules`) fails CI if any module references another module's internals, if any `*.Domain` assembly depends on frameworks/outer layers, if `BuildingBlocks` references any module, or if integration events live outside `*.Contracts`.
+- **BuildingBlocks Shared Kernel (T48):** `BuildingBlocks.{Domain, Application, Infrastructure, Web}` houses generic technical primitives (`Entity`, `AggregateRoot`, `Result`, pipeline behaviors with keyed per-module `TransactionBehavior`, `ModuleUnitOfWork<TDbContext>`, `IEventBus`, `IEndpoint`) with zero business logic.
+- **Per-Module Tests & Parallel CI (T49):** Dedicated `*.UnitTests` and `*.IntegrationTests` projects per module backed by `BookingHub.Testing.Shared` (Testcontainers PostgreSQL + Redis), running in parallel in GitHub Actions.
+- **ADRs & C4 Diagrams (T50):** Six ADRs under [docs/adr/](docs/adr/) and C4 Context/Container/Component diagrams in [docs/architecture/c4-diagrams.md](docs/architecture/c4-diagrams.md).
 
 ## V4 – CQRS + Mediator + Vertical Slices + Minimal APIs + Redis (Tasks T31–T40)
 
@@ -202,13 +234,30 @@ fails fast instead of surfacing on the first request.
 ## Tests
 
 ```bash
-dotnet test tests/BookingHub.UnitTests/BookingHub.UnitTests.csproj
+# Architecture boundary tests (T47)
+dotnet test tests/BookingHub.ArchitectureTests/BookingHub.ArchitectureTests.csproj
+
+# Per-module unit tests (T49)
+dotnet test tests/BuildingBlocks.UnitTests/BuildingBlocks.UnitTests.csproj
+dotnet test tests/Catalog.UnitTests/Catalog.UnitTests.csproj
+dotnet test tests/Booking.UnitTests/Booking.UnitTests.csproj
+dotnet test tests/Search.UnitTests/Search.UnitTests.csproj
+dotnet test tests/Notifications.UnitTests/Notifications.UnitTests.csproj
+
+# Per-module integration tests (Testcontainers PostgreSQL + Redis)
+dotnet test tests/Catalog.IntegrationTests/Catalog.IntegrationTests.csproj
+dotnet test tests/Booking.IntegrationTests/Booking.IntegrationTests.csproj
+dotnet test tests/Search.IntegrationTests/Search.IntegrationTests.csproj
+dotnet test tests/Notifications.IntegrationTests/Notifications.IntegrationTests.csproj
 dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj --filter "Category!=E2E"
+
+# End-to-End journeys
 dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj --filter "Category=E2E"
 ```
 
-- **Unit tests:** xUnit + Shouldly covering Domain aggregates, value objects, policies (`WeekendPricingPolicy`, `StandardCancellationPolicy`), `MiniMediator`, CQRS command/query handlers, pipeline behaviors (`ValidationBehavior`, `LoggingBehavior`, `CachingBehavior`, `TransactionBehavior`), domain event handlers, and FluentValidation validators.
-- **Integration & E2E tests:** `WebApplicationFactory<Program>` + Testcontainers PostgreSQL & Redis covering health checks, full booking lifecycle, concurrent overbooking prevention (`409`), double cancellation (`409`), hotel deletion guards (`204`/`409`), duplicate room types (`409`), hotel updates & Redis cache invalidation, `hotel_stats` updates, validation errors, and full end-to-end (`Category=E2E`) user journeys. Every run starts from clean containers, so Docker must be running.
+- **Architecture tests:** `NetArchTest.Rules` verifying module isolation (contracts-only cross-module references), Domain zero-dependency rule, BuildingBlocks purity, and integration event / endpoint conventions.
+- **Per-module unit tests:** xUnit + Shouldly suites covering `BuildingBlocks` (primitives, `MiniMediator`, pipeline behaviors, `InMemoryEventBus`), `Catalog`, `Booking`, `Search`, and `Notifications`.
+- **Per-module integration & E2E tests:** Shared `BookingApiFactory` (`BookingHub.Testing.Shared`) with Testcontainers PostgreSQL 17 & Redis 7 verifying schema isolation (`catalog`, `booking`, `search`, `notifications`), dedicated `__EFMigrationsHistory` tables, zero pending EF model changes, 20-way parallel `xmin` concurrency, Redis cache invalidation, event-driven Search projections, Notifications delivery log, and full E2E journeys. Every run starts from clean containers, so Docker must be running.
 
 ## Health Checks
 

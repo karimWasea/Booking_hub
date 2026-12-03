@@ -1,14 +1,17 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
-using BookingHub.Api.Endpoints;
-using BookingHub.Api.Middleware;
-using BookingHub.Application;
-using BookingHub.Application.Common.Behaviors;
-using BookingHub.Infrastructure;
-using BookingHub.Infrastructure.Data;
+using BookingHub.BuildingBlocks.Application;
+using BookingHub.BuildingBlocks.Application.Common.Behaviors;
+using BookingHub.BuildingBlocks.Infrastructure;
+using BookingHub.BuildingBlocks.Infrastructure.Persistence;
+using BookingHub.BuildingBlocks.Web.Endpoints;
+using BookingHub.BuildingBlocks.Web.Middleware;
+using BookingHub.Modules.Booking.Api;
+using BookingHub.Modules.Catalog.Api;
+using BookingHub.Modules.Notifications.Api;
+using BookingHub.Modules.Search.Api;
 using Mediator;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 using Serilog;
 using Serilog.Formatting.Compact;
@@ -29,8 +32,13 @@ builder.Host.UseSerilog((context, services, loggerConfiguration) =>
         .Enrich.FromLogContext()
         .WriteTo.Console(new CompactJsonFormatter()));
 
-builder.Services.AddApplication(builder.Configuration);
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddBuildingBlocksApplication();
+builder.Services.AddBuildingBlocksInfrastructure(builder.Configuration);
+
+builder.Services.AddCatalogModule(builder.Configuration);
+builder.Services.AddBookingModule(builder.Configuration);
+builder.Services.AddSearchModule(builder.Configuration);
+builder.Services.AddNotificationsModule(builder.Configuration);
 
 string[] allowedCorsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? ["http://localhost:4200", "https://localhost:4200"];
@@ -57,12 +65,15 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 builder.Services.AddMediator(options =>
 {
-    // Handlers depend on the scoped DbContext, so the mediator and handlers must be scoped too.
     options.ServiceLifetime = ServiceLifetime.Scoped;
-    options.Assemblies = [typeof(BookingHub.Application.DependencyInjection).Assembly];
+    options.Assemblies =
+    [
+        typeof(BookingHub.Modules.Catalog.Application.DependencyInjection).Assembly,
+        typeof(BookingHub.Modules.Booking.Application.DependencyInjection).Assembly,
+        typeof(BookingHub.Modules.Search.Application.DependencyInjection).Assembly,
+        typeof(BookingHub.Modules.Notifications.Application.DependencyInjection).Assembly
+    ];
 
-    // Outer-to-inner order: log every request, validate before the handler, cache successful
-    // queries, and wrap only commands in a database transaction.
     options.PipelineBehaviors =
     [
         typeof(LoggingBehavior<,>),
@@ -79,11 +90,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
 });
 
-builder.Services.AddEndpoints(typeof(Program).Assembly);
 builder.Services.AddOpenApi();
-
-builder.Services.AddHealthChecks()
-    .AddDbContextCheck<AppDbContext>("postgres", tags: ["ready"]);
 
 var app = builder.Build();
 
@@ -97,12 +104,20 @@ bool openApiEnabled = builder.Configuration.GetValue<bool?>("OpenApi:Enabled")
 if (autoMigrate)
 {
     using IServiceScope scope = app.Services.CreateScope();
-    AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await dbContext.Database.MigrateAsync();
+
+    foreach (IModuleMigrationRunner migrationRunner in scope.ServiceProvider.GetServices<IModuleMigrationRunner>())
+    {
+        await migrationRunner.MigrateAsync();
+    }
 
     if (seedOnStartup)
     {
-        await DbSeeder.SeedAsync(dbContext);
+        foreach (IModuleDataSeeder seeder in scope.ServiceProvider
+                     .GetServices<IModuleDataSeeder>()
+                     .OrderBy(s => s.Order))
+        {
+            await seeder.SeedAsync();
+        }
     }
 }
 

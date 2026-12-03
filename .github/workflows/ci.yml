@@ -113,21 +113,73 @@ jobs:
       - name: Build
         run: dotnet build BookingHub.sln --no-restore --configuration Release
 
-      - name: Unit tests (with code coverage)
+      - name: Architecture tests (module boundaries & dependency rule)
         run: >
-          dotnet test tests/BookingHub.UnitTests/BookingHub.UnitTests.csproj
+          dotnet test tests/BookingHub.ArchitectureTests/BookingHub.ArchitectureTests.csproj
           --no-build --configuration Release
-          --collect:"XPlat Code Coverage"
-          --logger "trx;LogFileName=unit-tests.trx"
-          --results-directory TestResults
+          --logger "trx;LogFileName=architecture-tests.trx"
+          --results-directory TestResults/architecture
 
-      - name: Integration tests (Testcontainers PostgreSQL + Redis)
-        run: >
-          dotnet test tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj
-          --no-build --configuration Release
-          --filter "Category!=E2E"
-          --logger "trx;LogFileName=integration-tests.trx"
-          --results-directory TestResults
+      - name: Unit tests per module (parallel, with code coverage)
+        shell: bash
+        run: |
+          set -euo pipefail
+          suites=(
+            "buildingblocks:tests/BuildingBlocks.UnitTests/BuildingBlocks.UnitTests.csproj"
+            "catalog:tests/Catalog.UnitTests/Catalog.UnitTests.csproj"
+            "booking:tests/Booking.UnitTests/Booking.UnitTests.csproj"
+            "search:tests/Search.UnitTests/Search.UnitTests.csproj"
+            "notifications:tests/Notifications.UnitTests/Notifications.UnitTests.csproj"
+          )
+          pids=()
+          for entry in "${suites[@]}"; do
+            name="${entry%%:*}"
+            proj="${entry#*:}"
+            dotnet test "$proj" \
+              --no-build --configuration Release \
+              --collect:"XPlat Code Coverage" \
+              --logger "trx;LogFileName=unit-${name}.trx" \
+              --results-directory "TestResults/unit-${name}" &
+            pids+=($!)
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Integration tests per module (parallel Testcontainers PostgreSQL + Redis)
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_suite() {
+            local name="$1"
+            local proj="$2"
+            local filter="${3:-}"
+            if [ -n "$filter" ]; then
+              dotnet test "$proj" \
+                --no-build --configuration Release \
+                --filter "$filter" \
+                --logger "trx;LogFileName=integration-${name}.trx" \
+                --results-directory "TestResults/integration-${name}"
+            else
+              dotnet test "$proj" \
+                --no-build --configuration Release \
+                --logger "trx;LogFileName=integration-${name}.trx" \
+                --results-directory "TestResults/integration-${name}"
+            fi
+          }
+          export -f run_suite
+
+          printf '%s\n' \
+            "catalog|tests/Catalog.IntegrationTests/Catalog.IntegrationTests.csproj|" \
+            "booking|tests/Booking.IntegrationTests/Booking.IntegrationTests.csproj|" \
+            "search|tests/Search.IntegrationTests/Search.IntegrationTests.csproj|" \
+            "notifications|tests/Notifications.IntegrationTests/Notifications.IntegrationTests.csproj|" \
+            "host|tests/BookingHub.IntegrationTests/BookingHub.IntegrationTests.csproj|Category!=E2E" \
+          | xargs -P 3 -I {} bash -c 'IFS="|" read -r n p f <<< "{}"; run_suite "$n" "$p" "$f"'
 
       - name: End-to-End (E2E) tests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -136,7 +188,7 @@ jobs:
           --no-build --configuration Release
           --filter "Category=E2E"
           --logger "trx;LogFileName=e2e-tests.trx"
-          --results-directory TestResults
+          --results-directory TestResults/e2e
 
       - name: Summarize test results
         if: always()
@@ -233,7 +285,7 @@ jobs:
               dest_name = "coverage.cobertura.xml" if idx == 0 else f"coverage-{idx + 1}.cobertura.xml"
               shutil.copy2(src, os.path.join("CoverageReport", dest_name))
 
-          # Parse primary Cobertura report (Unit Tests)
+          # Aggregate across all per-module Cobertura unit test reports
           def safe_pct(value):
               try:
                   num = float(value)
@@ -241,44 +293,47 @@ jobs:
               except (TypeError, ValueError):
                   return 0.0
 
-          tree = ET.parse(cov_files[0])
-          root = tree.getroot()
-
-          total_lines_covered = int(root.attrib.get("lines-covered", "0"))
-          total_lines_valid = int(root.attrib.get("lines-valid", "0"))
-          total_branches_covered = int(root.attrib.get("branches-covered", "0"))
-          total_branches_valid = int(root.attrib.get("branches-valid", "0"))
-          total_line_rate = safe_pct(root.attrib.get("line-rate", "0"))
-          total_branch_rate = safe_pct(root.attrib.get("branch-rate", "0"))
+          packages = {}
+          for cov_path in cov_files:
+              tree = ET.parse(cov_path)
+              root = tree.getroot()
+              packages_elem = root.find("packages")
+              if packages_elem is None:
+                  continue
+              for pkg in packages_elem.findall("package"):
+                  pkg_name = pkg.attrib.get("name", "Unknown")
+                  if pkg_name not in packages:
+                      packages[pkg_name] = {}
+                  for cls in pkg.findall(".//class"):
+                      filename = cls.attrib.get("filename", "")
+                      for line_elem in cls.findall("./lines/line"):
+                          key = (filename, line_elem.attrib.get("number", "0"))
+                          hits = int(line_elem.attrib.get("hits", "0"))
+                          packages[pkg_name][key] = max(packages[pkg_name].get(key, 0), hits)
 
           rows = []
-          packages_elem = root.find("packages")
-          if packages_elem is not None:
-              for pkg in sorted(packages_elem.findall("package"), key=lambda p: p.attrib.get("name", "")):
-                  pkg_name = pkg.attrib.get("name", "Unknown")
-                  line_rate = safe_pct(pkg.attrib.get("line-rate", "0"))
-                  branch_rate = safe_pct(pkg.attrib.get("branch-rate", "0"))
+          total_lines_covered = 0
+          total_lines_valid = 0
+          for pkg_name in sorted(packages.keys()):
+              line_hits = packages[pkg_name]
+              pkg_valid = len(line_hits)
+              pkg_covered = sum(1 for h in line_hits.values() if h > 0)
+              total_lines_valid += pkg_valid
+              total_lines_covered += pkg_covered
+              pkg_rate = (pkg_covered / pkg_valid * 100.0) if pkg_valid > 0 else 0.0
+              rows.append(f"| `{pkg_name}` | {pkg_rate:.1f}% ({pkg_covered}/{pkg_valid}) |")
 
-                  pkg_lines_valid = 0
-                  pkg_lines_covered = 0
-                  for line_elem in pkg.findall(".//lines/line"):
-                      pkg_lines_valid += 1
-                      if int(line_elem.attrib.get("hits", "0")) > 0:
-                          pkg_lines_covered += 1
-
-                  rows.append(
-                      f"| `{pkg_name}` | {line_rate:.1f}% ({pkg_lines_covered}/{pkg_lines_valid}) | {branch_rate:.1f}% |"
-                  )
+          total_line_rate = (total_lines_covered / total_lines_valid * 100.0) if total_lines_valid > 0 else 0.0
 
           md_lines = [
               "## Code Coverage Report",
               "",
-              "| Assembly | Line Coverage | Branch Coverage |",
-              "|---|---:|---:|",
+              "| Assembly | Line Coverage |",
+              "|---|---:|",
           ]
           md_lines.extend(rows)
           md_lines.append(
-              f"| **Total** | **{total_line_rate:.1f}% ({total_lines_covered}/{total_lines_valid})** | **{total_branch_rate:.1f}% ({total_branches_covered}/{total_branches_valid})** |"
+              f"| **Total** | **{total_line_rate:.1f}% ({total_lines_covered}/{total_lines_valid})** |"
           )
 
           report_md = "\n".join(md_lines) + "\n"
