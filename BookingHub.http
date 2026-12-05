@@ -153,3 +153,59 @@ GET {{baseUrl}}/health/live
 
 ### 21. Readiness probe (200 when PostgreSQL is reachable, 503 otherwise)
 GET {{baseUrl}}/health/ready
+
+
+### ============================================================
+### V6: Keycloak Tokens, Tenants, Settings & B2B Flow (T51-T60)
+### ============================================================
+
+### 1. Get B2B Access Token (Client Credentials — Nile Travel)
+POST http://localhost:8082/realms/bookinghub/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=nile-travel-b2b&client_secret=nile-travel-b2b-secret
+
+### 2. Get Platform Admin Token (Direct Grant — Local Dev)
+POST http://localhost:8082/realms/bookinghub/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=bookinghub-web&username=platform-admin&password=Admin123!
+
+### 3. Onboard a New Travel Agency Tenant (platform-admin)
+POST http://localhost:8081/api/tenants
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Red Sea Voyages",
+  "slug": "red-sea-voyages",
+  "plan": "Enterprise"
+}
+
+### 4. Invite an Agent to Current Tenant (tenant-admin)
+POST http://localhost:8081/api/tenants/members/invite
+Authorization: Bearer {{tenantAdminToken}}
+Content-Type: application/json
+
+{
+  "email": "agent2@niletravel.com",
+  "firstName": "Omar",
+  "lastName": "Hassan",
+  "role": "agent"
+}
+
+### 5. Get & Update Per-Tenant Settings (Currency & Markup %)
+GET http://localhost:8081/api/tenant/settings
+Authorization: Bearer {{tenantAdminToken}}
+
+###
+PUT http://localhost:8081/api/tenant/settings
+Authorization: Bearer {{tenantAdminToken}}
+Content-Type: application/json
+
+{
+  "currency": "EUR",
+  "markupPercent": 15.0,
+  "language": "en",
+  "enabledProviders": ["direct", "hotelbeds"]
+}

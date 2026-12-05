@@ -36,6 +36,7 @@ internal sealed class SearchHotelsEndpoint : IEndpoint
             .WithTags("Search")
             .WithSummary("Search available hotels")
             .WithDescription("Searches the Search module's denormalized listings by city, stay dates, and guest capacity.")
+            .AllowAnonymous()
             .Produces<PagedResponse<HotelSearchItemResponse>>()
             .ProducesValidationProblem();
     }

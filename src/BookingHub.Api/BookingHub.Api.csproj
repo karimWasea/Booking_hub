@@ -31,6 +31,7 @@
     <ProjectReference Include="..\Modules\Catalog\Catalog.Api\Catalog.Api.csproj" />
     <ProjectReference Include="..\Modules\Notifications\Notifications.Api\Notifications.Api.csproj" />
     <ProjectReference Include="..\Modules\Search\Search.Api\Search.Api.csproj" />
+    <ProjectReference Include="..\Modules\Tenants\Tenants.Api\Tenants.Api.csproj" />
   </ItemGroup>
 
 </Project>

@@ -59,9 +59,14 @@ namespace BookingHub.Modules.Notifications.Infrastructure.Data.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BookingId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("deliveries", "notifications");
                 });

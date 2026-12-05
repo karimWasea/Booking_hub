@@ -46,6 +46,11 @@
     <ProjectReference Include="..\..\src\Modules\Search\Search.Contracts\Search.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Search\Search.Domain\Search.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Search\Search.Infrastructure\Search.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Api\Tenants.Api.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Application\Tenants.Application.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Contracts\Tenants.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Domain\Tenants.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Infrastructure\Tenants.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

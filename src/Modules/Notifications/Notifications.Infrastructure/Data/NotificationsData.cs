@@ -1,4 +1,5 @@
 using BookingHub.BuildingBlocks.Application.Abstractions.Events;
+using BookingHub.BuildingBlocks.Application.Abstractions.Security;
 using BookingHub.BuildingBlocks.Infrastructure.Persistence;
 using BookingHub.Modules.Notifications.Application.Abstractions;
 using BookingHub.Modules.Notifications.Contracts;
@@ -10,10 +11,14 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace BookingHub.Modules.Notifications.Infrastructure.Data;
 
-public sealed class NotificationsDbContext(DbContextOptions<NotificationsDbContext> options)
+public sealed class NotificationsDbContext(
+    DbContextOptions<NotificationsDbContext> options,
+    ITenantContext tenantContext)
     : DbContext(options)
 {
     public const string SchemaName = "notifications";
+
+    private readonly ITenantContext _tenantContext = tenantContext;
 
     public DbSet<NotificationDelivery> Deliveries => Set<NotificationDelivery>();
 
@@ -22,6 +27,10 @@ public sealed class NotificationsDbContext(DbContextOptions<NotificationsDbConte
         base.OnModelCreating(modelBuilder);
         modelBuilder.HasDefaultSchema(SchemaName);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(NotificationsDbContext).Assembly);
+
+        // T57: EF Core global query filter enforcing tenant isolation on Deliveries.
+        modelBuilder.Entity<NotificationDelivery>()
+            .HasQueryFilter(d => !_tenantContext.HasTenant || d.TenantId == _tenantContext.TenantId!.Value);
     }
 }
 
@@ -34,6 +43,7 @@ public sealed class NotificationDeliveryConfiguration : IEntityTypeConfiguration
         builder.HasKey(d => d.Id);
         builder.Property(d => d.Id).ValueGeneratedNever();
 
+        builder.Property(d => d.TenantId).IsRequired();
         builder.Property(d => d.BookingId).IsRequired();
         builder.Property(d => d.RecipientEmail).IsRequired().HasMaxLength(NotificationDelivery.MaxRecipientLength);
         builder.Property(d => d.NotificationType).IsRequired().HasMaxLength(NotificationDelivery.MaxTypeLength);
@@ -42,6 +52,7 @@ public sealed class NotificationDeliveryConfiguration : IEntityTypeConfiguration
         builder.Property(d => d.Status).IsRequired().HasMaxLength(NotificationDelivery.MaxStatusLength);
         builder.Property(d => d.SentAtUtc).IsRequired();
 
+        builder.HasIndex(d => d.TenantId);
         builder.HasIndex(d => d.BookingId);
     }
 }
@@ -91,6 +102,6 @@ public sealed class NotificationsDbContextDesignTimeFactory
                 HistoryRepository.DefaultTableName,
                 NotificationsDbContext.SchemaName));
 
-        return new NotificationsDbContext(optionsBuilder.Options);
+        return new NotificationsDbContext(optionsBuilder.Options, new TenantContext());
     }
 }

@@ -1,0 +1,297 @@
+{
+  "id": "bookinghub",
+  "realm": "bookinghub",
+  "displayName": "BookingHub Identity",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "platform-admin",
+        "description": "Platform owner with full catalog and tenant onboarding access"
+      },
+      {
+        "name": "tenant-admin",
+        "description": "Travel agency administrator managing users, settings, and bookings"
+      },
+      {
+        "name": "agent",
+        "description": "Travel agency employee who books rooms for customers"
+      },
+      {
+        "name": "guest",
+        "description": "Individual traveler who searches and books hotels"
+      }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "bookinghub-claims",
+      "description": "Adds BookingHub audience and tenant_id claim to access tokens",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "bookinghub-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "bookinghub-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "tenant-id-attribute",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm-roles-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "username-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "defaultDefaultClientScopes": [
+    "role_list",
+    "profile",
+    "email",
+    "roles",
+    "web-origins",
+    "acr",
+    "bookinghub-claims"
+  ],
+  "clients": [
+    {
+      "clientId": "bookinghub-api",
+      "name": "BookingHub API",
+      "fullScopeAllowed": true,
+      "description": "Confidential backend client for BookingHub ASP.NET Core API and Admin API integration",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "bookinghub-api-dev-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": false,
+      "redirectUris": [
+        "http://localhost:8081/*",
+        "http://localhost:5241/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8081",
+        "http://localhost:5241",
+        "http://localhost:4200"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "bookinghub-claims"
+      ]
+    },
+    {
+      "clientId": "bookinghub-web",
+      "name": "BookingHub Web & Scalar UI",
+      "fullScopeAllowed": true,
+      "description": "Public OAuth2 PKCE client for Angular SPA and Scalar OpenAPI documentation UI",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8081/*##http://localhost:5241/*##http://localhost:4200/*"
+      },
+      "redirectUris": [
+        "http://localhost:8081/*",
+        "http://localhost:5241/*",
+        "http://localhost:4200/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8081",
+        "http://localhost:5241",
+        "http://localhost:4200",
+        "+"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email",
+        "bookinghub-claims"
+      ]
+    },
+    {
+      "clientId": "nile-travel-b2b",
+      "name": "Nile Travel B2B Service Account (T60)",
+      "fullScopeAllowed": true,
+      "description": "Per-tenant confidential client for automated B2B bookings via OAuth2 Client Credentials flow",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "nile-travel-b2b-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "b2b-tenant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "01950000-0000-7000-9000-000000000001",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "roles",
+        "bookinghub-claims"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "platform-admin",
+      "email": "admin@bookinghub.com",
+      "firstName": "Platform",
+      "lastName": "Admin",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Admin123!",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "platform-admin"
+      ]
+    },
+    {
+      "username": "tenant-admin",
+      "email": "tenantadmin@niletravel.com",
+      "firstName": "Nile",
+      "lastName": "Manager",
+      "enabled": true,
+      "emailVerified": true,
+      "attributes": {
+        "tenant_id": [
+          "01950000-0000-7000-9000-000000000001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Tenant123!",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "tenant-admin"
+      ]
+    },
+    {
+      "username": "agent-user",
+      "email": "agent@niletravel.com",
+      "firstName": "Sara",
+      "lastName": "Agent",
+      "enabled": true,
+      "emailVerified": true,
+      "attributes": {
+        "tenant_id": [
+          "01950000-0000-7000-9000-000000000001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Agent123!",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "agent"
+      ]
+    },
+    {
+      "username": "guest-user",
+      "email": "guest@example.com",
+      "firstName": "Karim",
+      "lastName": "Guest",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Guest123!",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "guest"
+      ]
+    }
+  ]
+}

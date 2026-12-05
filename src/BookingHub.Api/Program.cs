@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
+using BookingHub.Api.OpenApi;
 using BookingHub.BuildingBlocks.Application;
 using BookingHub.BuildingBlocks.Application.Common.Behaviors;
 using BookingHub.BuildingBlocks.Infrastructure;
 using BookingHub.BuildingBlocks.Infrastructure.Persistence;
 using BookingHub.BuildingBlocks.Web.Endpoints;
 using BookingHub.BuildingBlocks.Web.Middleware;
+using BookingHub.BuildingBlocks.Web.Security;
 using BookingHub.Modules.Booking.Api;
 using BookingHub.Modules.Catalog.Api;
 using BookingHub.Modules.Notifications.Api;
 using BookingHub.Modules.Search.Api;
+using BookingHub.Modules.Tenants.Api;
 using Mediator;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Scalar.AspNetCore;
@@ -39,6 +42,7 @@ builder.Services.AddCatalogModule(builder.Configuration);
 builder.Services.AddBookingModule(builder.Configuration);
 builder.Services.AddSearchModule(builder.Configuration);
 builder.Services.AddNotificationsModule(builder.Configuration);
+builder.Services.AddTenantsModule(builder.Configuration);
 
 string[] allowedCorsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? ["http://localhost:4200", "https://localhost:4200"];
@@ -71,7 +75,8 @@ builder.Services.AddMediator(options =>
         typeof(BookingHub.Modules.Catalog.Application.DependencyInjection).Assembly,
         typeof(BookingHub.Modules.Booking.Application.DependencyInjection).Assembly,
         typeof(BookingHub.Modules.Search.Application.DependencyInjection).Assembly,
-        typeof(BookingHub.Modules.Notifications.Application.DependencyInjection).Assembly
+        typeof(BookingHub.Modules.Notifications.Application.DependencyInjection).Assembly,
+        typeof(BookingHub.Modules.Tenants.Application.DependencyInjection).Assembly
     ];
 
     options.PipelineBehaviors =
@@ -83,14 +88,18 @@ builder.Services.AddMediator(options =>
     ];
 });
 
-builder.Services.AddAuthorization();
+builder.Services.AddKeycloakAuthentication(builder.Configuration);
+builder.Services.AddPerTenantRateLimiting(builder.Configuration);
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
 });
 
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer<OAuth2SecurityDocumentTransformer>();
+});
 
 var app = builder.Build();
 
@@ -166,15 +175,30 @@ app.Use(async (context, next) =>
 
 app.UseRouting();
 app.UseCors("Frontend");
+app.UseAuthentication();
 app.UseAuthorization();
+app.UseTenantResolution();
+app.UseRateLimiter();
 
 if (openApiEnabled)
 {
-    app.MapOpenApi();
+    KeycloakOptions keycloakOptions = builder.Configuration
+        .GetSection(KeycloakOptions.SectionName)
+        .Get<KeycloakOptions>() ?? new KeycloakOptions();
+
+    app.MapOpenApi().AllowAnonymous();
     app.MapScalarApiReference(options =>
     {
-        options.WithTitle("BookingHub API");
-    });
+        options
+            .WithTitle("BookingHub API")
+            .AddPreferredSecuritySchemes("OAuth2")
+            .AddAuthorizationCodeFlow("OAuth2", flow =>
+            {
+                flow.ClientId = keycloakOptions.ClientId;
+                flow.Pkce = Pkce.Sha256;
+                flow.SelectedScopes = ["openid", "profile", "email"];
+            });
+    }).AllowAnonymous();
 }
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions

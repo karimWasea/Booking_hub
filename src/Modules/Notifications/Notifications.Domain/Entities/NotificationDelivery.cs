@@ -2,7 +2,7 @@ using BookingHub.BuildingBlocks.Domain.Primitives;
 
 namespace BookingHub.Modules.Notifications.Domain.Entities;
 
-public sealed class NotificationDelivery : Entity<Guid>
+public sealed class NotificationDelivery : Entity<Guid>, ITenantOwned
 {
     public const int MaxRecipientLength = 254;
     public const int MaxTypeLength = 60;
@@ -31,6 +31,18 @@ public sealed class NotificationDelivery : Entity<Guid>
         Body = body;
         Status = status;
         SentAtUtc = sentAtUtc;
+    }
+
+    public Guid TenantId { get; private set; }
+
+    public void AssignTenant(Guid tenantId)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            throw new ArgumentException("TenantId cannot be empty.", nameof(tenantId));
+        }
+
+        TenantId = tenantId;
     }
 
     public Guid BookingId { get; private set; }

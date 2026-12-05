@@ -20,6 +20,45 @@ A hotel booking backend built progressively from a simple CRUD API (**V1**) thro
 - [docs/repository-and-unit-of-work.md](docs/repository-and-unit-of-work.md) – why (and when) to put repositories on top of EF Core
 - [docs/ci.md](docs/ci.md) – CI/CD workflow, branch protection, and merge email notifications
 
+## V6 – Keycloak + Multi-tenancy (Tasks T51–T60)
+
+V6 transforms BookingHub into a **secure multi-tenant platform** where travel agencies (tenants) share one Modular Monolith while keeping their users, commercial settings, and bookings strictly isolated at both the **application (EF Core)** and **database (PostgreSQL RLS)** layers:
+
+```text
+Client / Scalar UI / B2B ──► Keycloak 26.1 (OAuth2 PKCE / Client Credentials) ──► JWT {sub, roles, tenant_id}
+                                                                                              │
+Client ──► BookingHub.Api [JwtBearer → Policies → TenantResolutionMiddleware → RateLimiter] ──┘
+                                    │
+         ┌──────────────────────────┴───────────────────────────────┐
+         ▼                                                          ▼
+  Tenants Module (schema: tenants)                 Tenant-Owned Modules (booking, notifications)
+  • Tenant onboarding, invites (Keycloak Admin)    • ITenantOwned + TenantSaveChangesInterceptor
+  • TenantSettings (Currency, Markup %) → Search   • EF Global Query Filters + PostgreSQL RLS
+```
+
+- **Keycloak in Docker Compose (T51):** `keycloak-db` (Postgres 17) + `keycloak` (26.1 on `:8082`) auto-importing [infra/keycloak/realm.json](infra/keycloak/realm.json) with realm `bookinghub`, clients (`bookinghub-api`, `bookinghub-web`, `nile-travel-b2b`), protocol mappers (`aud`, `tenant_id`), and 4 demo users.
+- **JWT Auth & Scalar OAuth2 PKCE (T52):** `AddKeycloakAuthentication` validates issuer, audience, signing keys, and lifetime; `KeycloakRealmRoleClaimsTransformation` maps `realm_access.roles` to `ClaimTypes.Role`; Scalar UI supports interactive OAuth2 Authorization Code + PKCE login; `401`/`403` return RFC 7807 `ProblemDetails`.
+- **Roles & Policies (T53):** `platform-admin`, `tenant-admin`, `agent`, `guest` enforced via named policies (`PlatformAdmin`, `CatalogAdmin`, `TenantAdmin`, `BookingAccess`).
+- **Tenants Module & User Invites (T54–T55):** 5th isolated module (`Tenants.{Domain,Application,Infrastructure,Contracts,Api}`, schema `tenants`) with `POST /tenants`, `GET /tenants`, `TenantCreatedIntegrationEvent`, and `POST /tenants/members/invite` calling the Keycloak Admin REST API (`KeycloakAdminClient`) and persisting `tenants.memberships`.
+- **Tenant Resolution & Logging (T56):** `TenantResolutionMiddleware` populates `ITenantContext` from `tenant_id`, rejects tenant-scoped requests missing a tenant (`403 Tenant.Required`), and enriches Serilog logs with `TenantId`.
+- **EF Global Query Filters & PostgreSQL RLS (T57–T58):** `ITenantOwned` entities (`Booking`, `NotificationDelivery`, `TenantMembership`) are auto-stamped on save via `TenantSaveChangesInterceptor`, filtered via EF Global Query Filters, and protected at the PostgreSQL engine level with `ENABLE`/`FORCE ROW LEVEL SECURITY` policies driven by `TenantRlsConnectionInterceptor` (`set_config('app.tenant_id', ...)`).
+- **Per-Tenant Settings & Search Markup (T59):** `GET`/`PUT /tenant/settings` (`Currency`, `MarkupPercent`, `Language`, `EnabledProviders`) cached in `HybridCache` via `ITenantSettingsApi` and applied automatically to `Search` prices.
+- **B2B Client Credentials & Per-Tenant Rate Limiting (T60):** `nile-travel-b2b` service-account client in Keycloak (`grant_type=client_credentials`) and ASP.NET Core partitioned `RateLimiter` per `tenant_id` (`100 req/min` default) returning `429 Too Many Requests` (`ProblemDetails` + `Retry-After`).
+
+### Getting a Keycloak Token (T60)
+
+```bash
+# 1) B2B Client Credentials (automated agency integration)
+curl -X POST http://localhost:8082/realms/bookinghub/protocol/openid-connect/token \
+  -d "grant_type=client_credentials" \
+  -d "client_id=nile-travel-b2b" \
+  -d "client_secret=nile-travel-b2b-secret"
+
+# 2) Interactive OAuth2 + PKCE Login
+# Open http://localhost:8081/scalar/v1 → Authorize (OAuth2)
+# Demo users: platform-admin/Admin123!, tenant-admin/Tenant123!, agent-user/Agent123!, guest-user/Guest123!
+```
+
 ## V5 – Modular Monolith (Tasks T41–T50)
 
 V5 decomposes the single Clean Architecture codebase into **four isolated modules** inside one deployable ASP.NET Core host (`BookingHub.Api`), each with a strict **5-project physical layout** (`Domain`, `Application`, `Infrastructure`, `Contracts`, `Api`), its own **PostgreSQL schema & migrations history table**, and automated **Architecture Tests** enforced in CI:

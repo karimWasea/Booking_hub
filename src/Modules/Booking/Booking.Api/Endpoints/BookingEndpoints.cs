@@ -1,6 +1,7 @@
 using BookingHub.BuildingBlocks.Domain.Primitives;
 using BookingHub.BuildingBlocks.Web.Endpoints;
 using BookingHub.BuildingBlocks.Web.Extensions;
+using BookingHub.BuildingBlocks.Web.Security;
 using BookingHub.Modules.Booking.Application.Features.Bookings.CancelBooking;
 using BookingHub.Modules.Booking.Application.Features.Bookings.CompleteBooking;
 using BookingHub.Modules.Booking.Application.Features.Bookings.CreateBooking;
@@ -48,8 +49,11 @@ internal sealed class CreateBookingEndpoint : IEndpoint
             .WithTags("Bookings")
             .WithSummary("Create a booking")
             .WithDescription("Reserves one room for every night of the stay and confirms the booking.")
+            .RequireAuthorization(BookingHubPolicies.BookingAccess)
             .Produces<BookingResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
     }
@@ -75,8 +79,11 @@ internal sealed class GetBookingByIdEndpoint : IEndpoint
             .WithTags("Bookings")
             .WithSummary("Get booking by ID")
             .WithDescription("Returns the details of a single booking.")
+            .RequireAuthorization(BookingHubPolicies.BookingAccess)
             .Produces<BookingResponse>()
             .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }
@@ -110,7 +117,10 @@ internal sealed class CancelBookingEndpoint : IEndpoint
             .WithTags("Bookings")
             .WithSummary("Cancel a booking")
             .WithDescription("Cancels an active booking, releases inventory and computes the cancellation fee.")
+            .RequireAuthorization(BookingHubPolicies.BookingAccess)
             .Produces<BookingResponse>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
     }
@@ -145,7 +155,10 @@ internal sealed class CompleteBookingEndpoint : IEndpoint
             .WithTags("Bookings")
             .WithSummary("Complete a booking")
             .WithDescription("Transitions a confirmed booking to completed once the stay finishes.")
+            .RequireAuthorization(BookingHubPolicies.BookingAccess)
             .Produces<BookingResponse>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
     }

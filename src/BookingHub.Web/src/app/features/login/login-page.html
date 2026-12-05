@@ -1,0 +1,78 @@
+<section class="login-shell container">
+  <div class="login-card">
+    <div class="login-header">
+      <span class="login-badge">Keycloak Identity · V6</span>
+      <h1>Sign in to BookingHub</h1>
+      <p>
+        Admin Studio requires a <strong>platform-admin</strong> account. Sign in with your
+        Keycloak credentials to manage hotels, rooms, and bookings.
+      </p>
+    </div>
+
+    @if (forbiddenReason()) {
+      <div class="forbidden-alert" role="alert">
+        <strong>Access restricted:</strong> Your current account
+        @if (currentUser(); as u) {
+          (<code>{{ u.username }}</code> · {{ u.roles.join(', ') || 'no roles' }})
+        }
+        does not have the <code>platform-admin</code> role required for Admin Studio. Sign in with
+        an administrator account below.
+      </div>
+    }
+
+    @if (error(); as err) {
+      <app-error-banner [error]="err" />
+    }
+
+    <form [formGroup]="form" (ngSubmit)="submit()" class="login-form" novalidate>
+      <div class="field">
+        <label for="login-username">Username</label>
+        <input
+          id="login-username"
+          type="text"
+          formControlName="username"
+          placeholder="e.g. platform-admin"
+          autocomplete="username"
+        />
+      </div>
+
+      <div class="field">
+        <label for="login-password">Password</label>
+        <input
+          id="login-password"
+          type="password"
+          formControlName="password"
+          placeholder="Enter password"
+          autocomplete="current-password"
+        />
+      </div>
+
+      <button type="submit" class="btn-primary" [disabled]="submitting()">
+        @if (submitting()) {
+          Signing in…
+        } @else {
+          Sign in
+        }
+      </button>
+    </form>
+
+    <div class="demo-box">
+      <div class="demo-title">Quick-fill demo accounts (Keycloak dev realm)</div>
+      <div class="demo-grid">
+        @for (acc of demoAccounts; track acc.username) {
+          <button type="button" class="demo-chip" (click)="fillDemo(acc)">
+            <strong>{{ acc.label }}</strong>
+            <span>{{ acc.username }}</span>
+          </button>
+        }
+      </div>
+    </div>
+
+    <div class="login-footer">
+      <a routerLink="/">← Back to Explore &amp; Book</a>
+      @if (isAuthenticated()) {
+        <button type="button" class="link-btn" (click)="signOut()">Sign out current session</button>
+      }
+    </div>
+  </div>
+</section>

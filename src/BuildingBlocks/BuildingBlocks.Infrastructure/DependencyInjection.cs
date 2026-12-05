@@ -21,6 +21,8 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWorkResolver, KeyedUnitOfWorkResolver>();
         services.AddScoped<IEventBus, InMemoryEventBus>();
         services.AddSingleton<ICacheInvalidator, HybridCacheInvalidator>();
+        services.AddScoped<TenantSaveChangesInterceptor>();
+        services.AddScoped<TenantRlsConnectionInterceptor>();
 
         string? rawRedisConnectionString = ConnectionStringResolver.ResolveRedis(configuration);
         if (!string.IsNullOrWhiteSpace(rawRedisConnectionString))
@@ -53,14 +55,20 @@ public static class DependencyInjection
     {
         string connectionString = ConnectionStringResolver.RequirePostgres(configuration);
 
-        services.AddDbContext<TDbContext>(options =>
+        services.AddDbContext<TDbContext>((serviceProvider, options) =>
+        {
             options.UseNpgsql(
                 connectionString,
                 npgsqlOptions =>
                 {
                     npgsqlOptions.MigrationsAssembly(typeof(TDbContext).Assembly.FullName);
                     npgsqlOptions.MigrationsHistoryTable(HistoryRepository.DefaultTableName, schemaName);
-                }));
+                });
+
+            options.AddInterceptors(
+                serviceProvider.GetRequiredService<TenantSaveChangesInterceptor>(),
+                serviceProvider.GetRequiredService<TenantRlsConnectionInterceptor>());
+        });
 
         services.AddScoped<IModuleMigrationRunner, ModuleMigrationRunner<TDbContext>>();
         return services;

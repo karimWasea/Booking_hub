@@ -33,6 +33,50 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  keycloak-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
+    volumes:
+      - bookinghub_keycloak_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "${KEYCLOAK_PORT:-8082}:8080"
+    volumes:
+      - ./infra/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -44,6 +88,14 @@ services:
       ConnectionStrings__Redis: "redis:6379"
       Booking__MaxNights: 30
       Booking__CancellationHours: 0
+      Database__SeedHotelCount: "${SEED_HOTEL_COUNT:-5000}"
+      Keycloak__Authority: "http://localhost:${KEYCLOAK_PORT:-8082}/realms/bookinghub"
+      Keycloak__MetadataAddress: "http://keycloak:8080/realms/bookinghub/.well-known/openid-configuration"
+      Keycloak__Audience: "bookinghub-api"
+      Keycloak__ClientId: "bookinghub-web"
+      Keycloak__RequireHttpsMetadata: "false"
+      Keycloak__ValidIssuers__0: "http://localhost:${KEYCLOAK_PORT:-8082}/realms/bookinghub"
+      Keycloak__ValidIssuers__1: "http://keycloak:8080/realms/bookinghub"
     ports:
       - "${API_PORT:-8081}:8080"
     depends_on:
@@ -51,12 +103,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      keycloak:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health/ready >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 5
-      start_period: 30s
+      start_period: 45s
     restart: unless-stopped
 
   pgadmin:
@@ -78,3 +132,4 @@ volumes:
   bookinghub_pgdata:
   bookinghub_redis:
   bookinghub_pgadmin:
+  bookinghub_keycloak_pgdata:

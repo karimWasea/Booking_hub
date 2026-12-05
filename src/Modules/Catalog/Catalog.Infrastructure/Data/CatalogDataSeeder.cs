@@ -4,21 +4,130 @@ using BookingHub.Modules.Catalog.Domain.Entities;
 using BookingHub.Modules.Catalog.Domain.Identifiers;
 using BookingHub.Modules.Catalog.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace BookingHub.Modules.Catalog.Infrastructure.Data;
 
-public sealed class CatalogDataSeeder(CatalogDbContext dbContext) : IModuleDataSeeder
+public sealed class CatalogDataSeeder(
+    CatalogDbContext dbContext,
+    IConfiguration configuration) : IModuleDataSeeder
 {
+    private const int BatchSize = 500;
+
+    private static readonly string[] Cities =
+    [
+        "Cairo", "Alexandria", "Sharm El Sheikh", "Hurghada", "Luxor",
+        "Aswan", "Dahab", "El Gouna", "Marsa Alam", "North Coast"
+    ];
+
+    private static readonly string[] Prefixes =
+    [
+        "Grand", "Royal", "Nile", "Oasis", "Coral", "Sunset", "Pearl", "Golden",
+        "Emerald", "Azure", "Palm", "Mirage", "Horizon", "Serenity", "Imperial", "Breeze"
+    ];
+
+    private static readonly string[] Suffixes =
+    [
+        "Palace", "Resort", "Suites", "Hotel", "Inn", "Retreat", "Lodge", "Boutique", "Plaza", "Villas"
+    ];
+
+    private static readonly string[] Districts =
+    [
+        "Corniche", "Bay Promenade", "Marina District", "Central Boulevard",
+        "Garden Quarter", "Beachfront Road", "Heritage Square", "Lagoon Avenue"
+    ];
+
     public int Order => 10;
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
-        if (await dbContext.Hotels.AnyAsync(cancellationToken))
+        int targetCount = Math.Max(10, configuration.GetValue<int?>("Database:SeedHotelCount") ?? 10);
+        int existingCount = await dbContext.Hotels.CountAsync(cancellationToken);
+
+        if (existingCount >= targetCount)
         {
             return;
         }
 
-        List<Hotel> hotels =
+        bool previousAutoDetect = dbContext.ChangeTracker.AutoDetectChangesEnabled;
+        dbContext.ChangeTracker.AutoDetectChangesEnabled = false;
+
+        try
+        {
+            if (existingCount == 0)
+            {
+                List<Hotel> curatedHotels = BuildCuratedHotels();
+                dbContext.Hotels.AddRange(curatedHotels);
+                await dbContext.SaveChangesAsync(cancellationToken);
+                dbContext.ChangeTracker.Clear();
+                existingCount = curatedHotels.Count;
+            }
+
+            if (targetCount > existingCount)
+            {
+                int startIndex = Math.Max(11, existingCount + 1);
+                List<Hotel> batch = new(BatchSize);
+
+                for (int i = startIndex; i <= targetCount; i++)
+                {
+                    batch.Add(BuildGeneratedHotel(i));
+
+                    if (batch.Count >= BatchSize || i == targetCount)
+                    {
+                        dbContext.Hotels.AddRange(batch);
+                        await dbContext.SaveChangesAsync(cancellationToken);
+                        dbContext.ChangeTracker.Clear();
+                        batch.Clear();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            dbContext.ChangeTracker.AutoDetectChangesEnabled = previousAutoDetect;
+        }
+    }
+
+    private static Hotel BuildGeneratedHotel(int index)
+    {
+        string city = Cities[(index - 1) % Cities.Length];
+        string prefix = Prefixes[(index * 7) % Prefixes.Length];
+        string suffix = Suffixes[(index * 13) % Suffixes.Length];
+        string district = Districts[(index * 5) % Districts.Length];
+        int stars = 3 + (index % 3); // 3, 4, or 5 stars
+        decimal basePrice = stars switch
+        {
+            5 => 160m + (index % 12) * 15m,
+            4 => 95m + (index % 10) * 10m,
+            _ => 55m + (index % 8) * 7m
+        };
+
+        string hotelId = $"01950000-0000-7000-8000-{index:D12}";
+        string name = $"{prefix} {city} {suffix} #{index}";
+        string address = $"{(index % 450) + 1} {district}, {city}";
+        string description =
+            $"{stars}-star hospitality property in {city} offering modern rooms and seamless BookingHub reservations.";
+
+        List<(string Id, string Name, int Capacity, decimal PricePerNight, int Count)> roomTypes =
+        [
+            ($"01950000-0000-7000-8100-{index:D10}01", "Standard Double", 2, basePrice, 10 + (index % 15)),
+            ($"01950000-0000-7000-8100-{index:D10}02", "Deluxe Suite", 4, decimal.Round(basePrice * 1.75m, 2), 4 + (index % 8))
+        ];
+
+        if (index % 3 == 0)
+        {
+            roomTypes.Add((
+                $"01950000-0000-7000-8100-{index:D10}03",
+                "Single Executive",
+                1,
+                decimal.Round(basePrice * 0.70m, 2),
+                6 + (index % 10)));
+        }
+
+        return CreateHotel(hotelId, name, city, address, stars, description, roomTypes);
+    }
+
+    private static List<Hotel> BuildCuratedHotels() =>
         [
             CreateHotel(
                 "01950000-0000-7000-8000-000000000001",
@@ -136,10 +245,6 @@ public sealed class CatalogDataSeeder(CatalogDbContext dbContext) : IModuleDataS
                     ("01950000-0000-7000-8100-000000001002", "Double", 2, 105.00m, 16)
                 ])
         ];
-
-        dbContext.Hotels.AddRange(hotels);
-        await dbContext.SaveChangesAsync(cancellationToken);
-    }
 
     private static Hotel CreateHotel(
         string id,

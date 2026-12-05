@@ -22,6 +22,8 @@
     <ProjectReference Include="..\..\src\Modules\Catalog\Catalog.Contracts\Catalog.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Notifications\Notifications.Contracts\Notifications.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Search\Search.Contracts\Search.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Application\Tenants.Application.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Tenants\Tenants.Contracts\Tenants.Contracts.csproj" />
   </ItemGroup>
 
 </Project>

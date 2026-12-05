@@ -38,6 +38,12 @@ public sealed class ModularMonolithArchitectureTests
     private static readonly Assembly NotificationsContracts = typeof(BookingHub.Modules.Notifications.Contracts.INotificationsApi).Assembly;
     private static readonly Assembly NotificationsApi = typeof(BookingHub.Modules.Notifications.Api.NotificationsModule).Assembly;
 
+    private static readonly Assembly TenantsDomain = typeof(BookingHub.Modules.Tenants.Domain.Entities.Tenant).Assembly;
+    private static readonly Assembly TenantsApplication = typeof(BookingHub.Modules.Tenants.Application.DependencyInjection).Assembly;
+    private static readonly Assembly TenantsInfrastructure = typeof(BookingHub.Modules.Tenants.Infrastructure.DependencyInjection).Assembly;
+    private static readonly Assembly TenantsContracts = typeof(BookingHub.Modules.Tenants.Contracts.ITenantSettingsApi).Assembly;
+    private static readonly Assembly TenantsApi = typeof(BookingHub.Modules.Tenants.Api.TenantsModule).Assembly;
+
     private static readonly (string Name, Assembly[] Internals, string[] ForbiddenOtherInternals)[] ModuleDefinitions =
     [
         (
@@ -73,7 +79,18 @@ public sealed class ModularMonolithArchitectureTests
             [
                 "BookingHub.Modules.Catalog.Domain", "BookingHub.Modules.Catalog.Application", "BookingHub.Modules.Catalog.Infrastructure", "BookingHub.Modules.Catalog.Api",
                 "BookingHub.Modules.Booking.Domain", "BookingHub.Modules.Booking.Application", "BookingHub.Modules.Booking.Infrastructure", "BookingHub.Modules.Booking.Api",
-                "BookingHub.Modules.Search.Domain", "BookingHub.Modules.Search.Application", "BookingHub.Modules.Search.Infrastructure", "BookingHub.Modules.Search.Api"
+                "BookingHub.Modules.Search.Domain", "BookingHub.Modules.Search.Application", "BookingHub.Modules.Search.Infrastructure", "BookingHub.Modules.Search.Api",
+                "BookingHub.Modules.Tenants.Domain", "BookingHub.Modules.Tenants.Application", "BookingHub.Modules.Tenants.Infrastructure", "BookingHub.Modules.Tenants.Api"
+            ]
+        ),
+        (
+            "Tenants",
+            [TenantsDomain, TenantsApplication, TenantsInfrastructure, TenantsApi],
+            [
+                "BookingHub.Modules.Catalog.Domain", "BookingHub.Modules.Catalog.Application", "BookingHub.Modules.Catalog.Infrastructure", "BookingHub.Modules.Catalog.Api",
+                "BookingHub.Modules.Booking.Domain", "BookingHub.Modules.Booking.Application", "BookingHub.Modules.Booking.Infrastructure", "BookingHub.Modules.Booking.Api",
+                "BookingHub.Modules.Search.Domain", "BookingHub.Modules.Search.Application", "BookingHub.Modules.Search.Infrastructure", "BookingHub.Modules.Search.Api",
+                "BookingHub.Modules.Notifications.Domain", "BookingHub.Modules.Notifications.Application", "BookingHub.Modules.Notifications.Infrastructure", "BookingHub.Modules.Notifications.Api"
             ]
         )
     ];
@@ -117,7 +134,8 @@ public sealed class ModularMonolithArchitectureTests
             CatalogDomain,
             BookingDomain,
             SearchDomain,
-            NotificationsDomain
+            NotificationsDomain,
+            TenantsDomain
         ];
 
         string[] forbidden =
@@ -176,7 +194,8 @@ public sealed class ModularMonolithArchitectureTests
             CatalogApplication,
             BookingApplication,
             SearchApplication,
-            NotificationsApplication
+            NotificationsApplication,
+            TenantsApplication
         ];
 
         string[] forbidden =

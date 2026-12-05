@@ -23,6 +23,11 @@ public sealed class BookingConfiguration : IEntityTypeConfiguration<BookingEntit
             .HasConversion(id => id.Value, value => BookingId.From(value))
             .ValueGeneratedNever();
 
+        builder.Property(b => b.TenantId)
+            .IsRequired();
+
+        builder.HasIndex(b => b.TenantId);
+
         builder.Property(b => b.HotelId)
             .HasConversion(id => id.Value, value => HotelRefId.From(value))
             .ValueGeneratedNever()

@@ -6,7 +6,7 @@ using BookingHub.Modules.Booking.Domain.ValueObjects;
 
 namespace BookingHub.Modules.Booking.Domain.Entities;
 
-public sealed class Booking : AggregateRoot<BookingId>
+public sealed class Booking : AggregateRoot<BookingId>, ITenantOwned
 {
     public const int MaxGuestNameLength = 200;
     public const int MaxHotelNameLength = 200;
@@ -46,6 +46,18 @@ public sealed class Booking : AggregateRoot<BookingId>
         TotalPrice = totalPrice;
         Status = BookingStatus.Pending;
         CreatedAtUtc = createdAtUtc;
+    }
+
+    public Guid TenantId { get; private set; }
+
+    public void AssignTenant(Guid tenantId)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            throw new ArgumentException("TenantId cannot be empty.", nameof(tenantId));
+        }
+
+        TenantId = tenantId;
     }
 
     public HotelRefId HotelId { get; private set; }

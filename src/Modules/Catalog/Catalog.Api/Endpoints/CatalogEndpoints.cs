@@ -1,6 +1,7 @@
 using BookingHub.BuildingBlocks.Domain.Primitives;
 using BookingHub.BuildingBlocks.Web.Endpoints;
 using BookingHub.BuildingBlocks.Web.Extensions;
+using BookingHub.BuildingBlocks.Web.Security;
 using BookingHub.Modules.Catalog.Application.Features.Hotels.AddRoomType;
 using BookingHub.Modules.Catalog.Application.Features.Hotels.ChangeRoomTypePrice;
 using BookingHub.Modules.Catalog.Application.Features.Hotels.CreateHotel;
@@ -31,6 +32,7 @@ internal sealed class GetAllHotelsEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("List all hotels")
             .WithDescription("Returns all hotels ordered alphabetically by name.")
+            .AllowAnonymous()
             .Produces<IReadOnlyList<HotelResponse>>();
     }
 }
@@ -55,6 +57,7 @@ internal sealed class GetHotelByIdEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("Get hotel by ID")
             .WithDescription("Returns a single hotel by its identifier, served through HybridCache.")
+            .AllowAnonymous()
             .Produces<HotelResponse>()
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -95,8 +98,12 @@ internal sealed class CreateHotelEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("Create a hotel")
             .WithDescription("Creates a hotel and returns its generated identifier and details.")
+            .RequireAuthorization(BookingHubPolicies.CatalogAdmin)
+            .WithMetadata(new PlatformScopeMetadata())
             .Produces<HotelResponse>(StatusCodes.Status201Created)
-            .ProducesValidationProblem();
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
     }
 }
 
@@ -136,8 +143,12 @@ internal sealed class UpdateHotelEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("Update a hotel")
             .WithDescription("Updates hotel details and removes the cached hotel entry.")
+            .RequireAuthorization(BookingHubPolicies.CatalogAdmin)
+            .WithMetadata(new PlatformScopeMetadata())
             .Produces<HotelResponse>()
             .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }
@@ -159,7 +170,11 @@ internal sealed class DeleteHotelEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("Delete a hotel")
             .WithDescription("Deletes a hotel when no bookings exist for any of its room types.")
+            .RequireAuthorization(BookingHubPolicies.CatalogAdmin)
+            .WithMetadata(new PlatformScopeMetadata())
             .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
     }
@@ -185,6 +200,7 @@ internal sealed class GetRoomTypesEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("List room types for a hotel")
             .WithDescription("Returns all room types belonging to a hotel.")
+            .AllowAnonymous()
             .Produces<IReadOnlyList<RoomTypeResponse>>()
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -237,8 +253,12 @@ internal sealed class AddRoomTypeEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("Add a room type")
             .WithDescription("Adds a bookable room type to a hotel.")
+            .RequireAuthorization(BookingHubPolicies.CatalogAdmin)
+            .WithMetadata(new PlatformScopeMetadata())
             .Produces<RoomTypeResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
     }
@@ -286,8 +306,12 @@ internal sealed class ChangeRoomTypePriceEndpoint : IEndpoint
             .WithTags("Hotels")
             .WithSummary("Change a room type's price")
             .WithDescription("Updates the nightly price for one room type and returns the updated room type.")
+            .RequireAuthorization(BookingHubPolicies.CatalogAdmin)
+            .WithMetadata(new PlatformScopeMetadata())
             .Produces<RoomTypeResponse>()
             .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

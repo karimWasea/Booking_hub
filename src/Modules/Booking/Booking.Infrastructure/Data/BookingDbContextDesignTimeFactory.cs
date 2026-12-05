@@ -1,3 +1,4 @@
+using BookingHub.BuildingBlocks.Application.Abstractions.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -19,6 +20,6 @@ public sealed class BookingDbContextDesignTimeFactory : IDesignTimeDbContextFact
                 HistoryRepository.DefaultTableName,
                 BookingDbContext.SchemaName));
 
-        return new BookingDbContext(optionsBuilder.Options);
+        return new BookingDbContext(optionsBuilder.Options, new TenantContext());
     }
 }

@@ -37,6 +37,11 @@ COPY ["src/Modules/Notifications/Notifications.Application/Notifications.Applica
 COPY ["src/Modules/Notifications/Notifications.Infrastructure/Notifications.Infrastructure.csproj", "src/Modules/Notifications/Notifications.Infrastructure/"]
 COPY ["src/Modules/Notifications/Notifications.Contracts/Notifications.Contracts.csproj", "src/Modules/Notifications/Notifications.Contracts/"]
 COPY ["src/Modules/Notifications/Notifications.Api/Notifications.Api.csproj", "src/Modules/Notifications/Notifications.Api/"]
+COPY ["src/Modules/Tenants/Tenants.Domain/Tenants.Domain.csproj", "src/Modules/Tenants/Tenants.Domain/"]
+COPY ["src/Modules/Tenants/Tenants.Application/Tenants.Application.csproj", "src/Modules/Tenants/Tenants.Application/"]
+COPY ["src/Modules/Tenants/Tenants.Infrastructure/Tenants.Infrastructure.csproj", "src/Modules/Tenants/Tenants.Infrastructure/"]
+COPY ["src/Modules/Tenants/Tenants.Contracts/Tenants.Contracts.csproj", "src/Modules/Tenants/Tenants.Contracts/"]
+COPY ["src/Modules/Tenants/Tenants.Api/Tenants.Api.csproj", "src/Modules/Tenants/Tenants.Api/"]
 RUN dotnet restore "src/BookingHub.Api/BookingHub.Api.csproj"
 
 COPY src/BookingHub.Api/ src/BookingHub.Api/

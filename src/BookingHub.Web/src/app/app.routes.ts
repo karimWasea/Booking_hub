@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { adminGuard } from './core/guards/admin.guard';
 
 export const routes: Routes = [
   {
@@ -6,6 +7,12 @@ export const routes: Routes = [
     title: 'Explore & Book · BookingHub',
     loadComponent: () =>
       import('./features/search/search-page').then((m) => m.SearchPage),
+  },
+  {
+    path: 'login',
+    title: 'Sign In · BookingHub',
+    loadComponent: () =>
+      import('./features/login/login-page').then((m) => m.LoginPage),
   },
   {
     path: 'bookings',
@@ -22,6 +29,7 @@ export const routes: Routes = [
   {
     path: 'admin',
     title: 'Admin Studio · BookingHub',
+    canActivate: [adminGuard],
     loadComponent: () =>
       import('./features/admin/admin-page').then((m) => m.AdminPage),
   },

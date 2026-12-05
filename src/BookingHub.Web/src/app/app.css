@@ -91,6 +91,38 @@
   color: #ffffff;
 }
 
+.nav-login {
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.nav-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  cursor: pointer;
+}
+
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+.role-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(13, 148, 136, 0.14);
+  color: var(--teal);
+}
+
 .main-content {
   flex: 1;
   padding-bottom: 3rem;

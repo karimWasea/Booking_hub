@@ -180,3 +180,17 @@ In `CachingBehavior<TRequest, TResponse>`, a response is only written to `Hybrid
 - **C# Namespace vs Entity Naming (`Booking`):** Naming the module namespace `BookingHub.Modules.Booking.*` alongside the `Booking` aggregate entity causes C# to resolve unqualified `Booking` inside `Booking.Application`/`Booking.Infrastructure` to the enclosing namespace; using a crisp file-top alias (`using BookingEntity = BookingHub.Modules.Booking.Domain.Entities.Booking;`) kept ubiquitous language intact cleanly.
 - **Read-Model Consistency Under Concurrency (`Search`):** Moving `GET /hotels/search` off `catalog.hotels`/`booking.room_inventories` onto `search.*` tables required atomic PostgreSQL `INSERT ... ON CONFLICT DO UPDATE` upserts in `SearchProjectionStore` and `HotelStatsStore` so concurrent bookings and cancellations keep `search.room_availabilities` accurate under parallel load.
 - **Multi-Module EF Core Migrations & `HasPendingModelChanges`:** Maintaining four independent `DbContext`s means each schema carries its own migration set and snapshot; verifying `dbContext.Database.HasPendingModelChanges() == false` in every module's integration test catches snapshot drift immediately in CI.
+
+
+## V6 – Keycloak + Multi-tenancy (T51–T60)
+
+- **What I learned:**
+  - Running Keycloak 26.1 with its own PostgreSQL database and auto-importing `infra/keycloak/realm.json` eliminates manual local setup.
+  - Separating `Keycloak:Authority` (browser-facing `localhost:8082`) from `Keycloak:MetadataAddress` (Docker-internal `keycloak:8080`) makes OIDC discovery and browser PKCE login work seamlessly together inside Docker Compose.
+  - Keycloak packs realm roles inside a nested JSON claim (`realm_access.roles`), so an `IClaimsTransformation` is essential to project them into standard `ClaimTypes.Role` claims for ASP.NET Core policies.
+  - Defense-in-depth multi-tenancy combines three layers: `TenantResolutionMiddleware` (`ITenantContext` + Serilog `TenantId` scope), EF Core `SaveChangesInterceptor` + Global Query Filters (`ITenantOwned`), and PostgreSQL Row-Level Security (`ENABLE`/`FORCE ROW LEVEL SECURITY` driven by `set_config('app.tenant_id', ...)`).
+  - Cross-module per-tenant pricing (`Search` applying `Tenants` `MarkupPercent`) stays decoupled through `Tenants.Contracts.ITenantSettingsApi` backed by `HybridCache`.
+  - ASP.NET Core's `PartitionedRateLimiter` keyed by `tenant_id` protects the shared platform from noisy-neighbor tenants without penalizing other agencies.
+- **What was tricky:**
+  - `HttpResponse.WriteAsJsonAsync` overwrites `Content-Type` back to `application/json` unless `contentType: "application/problem+json"` is explicitly passed.
+  - PostgreSQL superusers bypass RLS even with `FORCE ROW LEVEL SECURITY`, so proving RLS at the database engine level requires testing with a dedicated `NOSUPERUSER NOBYPASSRLS` role.

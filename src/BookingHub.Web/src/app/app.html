@@ -22,8 +22,25 @@
           My Booking
         </a>
         <a class="nav-link" routerLink="/admin" routerLinkActive="nav-link-active">
+          @if (!auth.isPlatformAdmin()) {
+            <span aria-hidden="true">🔒</span>
+          }
           Admin Studio
         </a>
+
+        @if (auth.isAuthenticated() && auth.user(); as u) {
+          <span class="user-pill" [title]="u.roles.join(', ')">
+            <strong>{{ u.username }}</strong>
+            @if (u.roles.length > 0) {
+              <span class="role-badge">{{ u.roles[0] }}</span>
+            }
+          </span>
+          <button type="button" class="nav-link nav-btn" (click)="signOut()">Sign Out</button>
+        } @else {
+          <a class="nav-link nav-login" routerLink="/login" routerLinkActive="nav-link-active">
+            Sign In
+          </a>
+        }
       </nav>
     </div>
   </header>
@@ -34,8 +51,8 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>BookingHub Angular Client · Connected to ASP.NET Core API</span>
-      <a href="http://localhost:5241/scalar/v1" target="_blank" rel="noopener noreferrer">
+      <span>BookingHub Angular Client · Connected to ASP.NET Core API &amp; Keycloak</span>
+      <a href="/scalar/v1" target="_blank" rel="noopener noreferrer">
         OpenAPI Scalar Docs ↗
       </a>
     </div>

@@ -79,11 +79,16 @@ namespace BookingHub.Modules.Booking.Infrastructure.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("HotelId");
 
                     b.HasIndex("RoomTypeId");
+
+                    b.HasIndex("TenantId");
 
                     b.ToTable("bookings", "booking", t =>
                         {

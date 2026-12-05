@@ -1,6 +1,8 @@
+using BookingHub.BuildingBlocks.Application.Abstractions.Security;
 using BookingHub.BuildingBlocks.Domain.Primitives;
 using BookingHub.Modules.Search.Application.Abstractions;
 using BookingHub.Modules.Search.Contracts.Dtos;
+using BookingHub.Modules.Tenants.Contracts;
 using FluentValidation;
 using Mediator;
 
@@ -52,7 +54,10 @@ public sealed class SearchHotelsQueryValidator : AbstractValidator<SearchHotelsQ
     }
 }
 
-public sealed class SearchHotelsQueryHandler(ISearchReadRepository searchRepository)
+public sealed class SearchHotelsQueryHandler(
+    ISearchReadRepository searchRepository,
+    ITenantContext tenantContext,
+    ITenantSettingsApi tenantSettingsApi)
     : IQueryHandler<SearchHotelsQuery, Result<PagedResponse<HotelSearchItemResponse>>>
 {
     public async ValueTask<Result<PagedResponse<HotelSearchItemResponse>>> Handle(
@@ -70,6 +75,36 @@ public sealed class SearchHotelsQueryHandler(ISearchReadRepository searchReposit
                 PageSize = query.PageSize
             },
             cancellationToken);
+
+        // T59: Apply per-tenant markup % (and currency) when the caller belongs to a tenant.
+        if (tenantContext.HasTenant && response.Items.Count > 0)
+        {
+            TenantSettingsDto? settings = await tenantSettingsApi.GetSettingsAsync(
+                tenantContext.TenantId!.Value,
+                cancellationToken);
+
+            if (settings is not null && (settings.MarkupPercent > 0m || !string.Equals(settings.Currency, "USD", StringComparison.OrdinalIgnoreCase)))
+            {
+                decimal multiplier = 1m + (settings.MarkupPercent / 100m);
+                List<HotelSearchItemResponse> adjustedItems = response.Items
+                    .Select(hotel => hotel with
+                    {
+                        RoomTypes = hotel.RoomTypes
+                            .Select(rt => rt with
+                            {
+                                PricePerNight = decimal.Round(rt.PricePerNight * multiplier, 2, MidpointRounding.AwayFromZero),
+                                TotalPrice = rt.TotalPrice.HasValue
+                                    ? decimal.Round(rt.TotalPrice.Value * multiplier, 2, MidpointRounding.AwayFromZero)
+                                    : null,
+                                Currency = settings.Currency
+                            })
+                            .ToList()
+                    })
+                    .ToList();
+
+                response = response with { Items = adjustedItems };
+            }
+        }
 
         return Result<PagedResponse<HotelSearchItemResponse>>.Success(response);
     }

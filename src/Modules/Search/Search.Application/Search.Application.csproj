@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
     <ProjectReference Include="..\..\Booking\Booking.Contracts\Booking.Contracts.csproj" />
     <ProjectReference Include="..\..\Catalog\Catalog.Contracts\Catalog.Contracts.csproj" />
+    <ProjectReference Include="..\..\Tenants\Tenants.Contracts\Tenants.Contracts.csproj" />
     <ProjectReference Include="..\Search.Contracts\Search.Contracts.csproj" />
     <ProjectReference Include="..\Search.Domain\Search.Domain.csproj" />
   </ItemGroup>
